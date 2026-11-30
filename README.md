@@ -21,6 +21,7 @@ management, real-time support chat, and email/Telegram notifications.
 - [Architecture](#architecture)
 - [Services](#services)
 - [Payment providers](#payment-providers)
+- [HUMO auto-confirmation](#humo-auto-confirmation)
 - [Event catalogue](#event-catalogue)
 - [Repository layout](#repository-layout)
 - [Run locally (Docker Compose)](#run-locally-docker-compose)
@@ -199,6 +200,47 @@ register with that provider.
 - Error and status codes for Paynet and Uzum follow their published merchant
   protocols as implemented by the community integrations. Check them against
   your contract's specification and sandbox before going live.
+
+## HUMO auto-confirmation
+
+Customers can top up their balance by plain HUMO card-to-card transfer without
+uploading a receipt. Incoming transfers are detected with
+[humo_auto_pay](https://github.com/shamshodbekdev/humo_auto_pay), which reads the
+notifications @HUMOcardbot sends to the Telegram account linked to our cards. There is
+no webhook: the bot's message carries only the amount and the last four card digits.
+
+1. `POST /api/v1/billing/deposits` with `{"method": "humo", "amount": 100000}` and no
+   receipt creates a pending deposit with a **unique amount** on one of `HUMO_CARDS`
+   (e.g. `100347.00`). The response's `transfer` object holds the card number, the exact
+   amount and `expires_at`.
+2. `billing-humo-listener` (`python manage.py run_humo_listener`) records every credit
+   notification once as a `CardTransfer` (unique per bot message) and credits the pending
+   deposit with the same card and amount (`deposit.approved` event).
+3. Transfers that match nothing (wrong amount, too late, unknown deposit) are stored as
+   `unmatched` for staff. Staff can still approve or reject a pending auto deposit like a
+   manual one. Celery beat expires unpaid ones `HUMO_MATCH_GRACE_MINUTES` after
+   `expires_at`.
+
+Reliability: on startup the listener re-reads the last `HUMO_BACKFILL_MESSAGES` bot
+messages, so transfers received while it was down are still credited. If a transfer
+cannot be recorded, it exits and is restarted. Processing is idempotent, so replays are
+harmless.
+
+Setup:
+
+```bash
+# 1. In .env: HUMO_CARDS, HUMO_CARD_HOLDER, HUMO_TG_API_ID, HUMO_TG_API_HASH
+#    (api_id/api_hash from https://my.telegram.org -> API development tools)
+# 2. Sign in once and copy the printed session string into HUMO_TG_SESSION
+docker compose -f infrastructure/docker-compose.yml run --rm billing-service python manage.py humo_login
+# 3. Start the listener
+docker compose -f infrastructure/docker-compose.yml --profile humo up -d billing-humo-listener
+# 4. In my-xosting: NEXT_PUBLIC_HUMO_AUTO_CONFIRM=true
+```
+
+The session string grants full access to that Telegram account; store it like a
+password. Automating a user account is subject to Telegram's Terms of Service, so use
+a dedicated account for the receiving cards.
 
 ## Event catalogue
 
