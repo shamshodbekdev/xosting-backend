@@ -12,7 +12,7 @@ management, real-time support chat, and email/Telegram notifications.
 | **Data** | PostgreSQL 17 (one database per service), Redis 7 (Streams, Pub/Sub, Celery broker, rate limits, cache) |
 | **Runtime** | Docker (multi-stage, non-root, distroless for Go), Kubernetes (kustomize) |
 | **Observability** | Structured JSON logs, Prometheus RED metrics, OpenTelemetry tracing |
-| **Quality** | 130 automated tests, ruff/gofmt/go vet, CI on every push |
+| **Quality** | 130+ automated tests (Django suites also on PostgreSQL in CI), ruff/gofmt/go vet, CI on every push |
 
 ---
 
@@ -221,6 +221,16 @@ no webhook: the bot's message carries only the amount and the last four card dig
    manual one. Celery beat expires unpaid ones `HUMO_MATCH_GRACE_MINUTES` after
    `expires_at`.
 
+**Admin switch.** Django admin → *Billing → HUMO Auto Pay settings*
+(`/api/v1/billing/admin/billing/humoautopaysettings/`) turns auto-confirmation on or off
+without a restart and shows the effective state, the masked receiving cards and whether
+listener credentials are present. Auto-confirmation is active only when `HUMO_CARDS` is
+set **and** the switch is on. When it is off, HUMO top-ups require a receipt again;
+deposits already waiting for a transfer are still credited when it arrives. Received
+transfers are listed read-only under *Card transfers*. The dashboard reads the current
+state from `GET /api/v1/billing/deposits/options` (`humo_auto_confirm`), so no rebuild is
+needed.
+
 Reliability: on startup the listener re-reads the last `HUMO_BACKFILL_MESSAGES` bot
 messages, so transfers received while it was down are still credited. If a transfer
 cannot be recorded, it exits and is restarted. Processing is idempotent, so replays are
@@ -235,7 +245,7 @@ Setup:
 docker compose -f infrastructure/docker-compose.yml run --rm billing-service python manage.py humo_login
 # 3. Start the listener
 docker compose -f infrastructure/docker-compose.yml --profile humo up -d billing-humo-listener
-# 4. In my-xosting: NEXT_PUBLIC_HUMO_AUTO_CONFIRM=true
+# 4. Make sure "HUMO Auto Pay enabled" is ticked in the billing Django admin (default: on)
 ```
 
 The session string grants full access to that Telegram account; store it like a
@@ -315,6 +325,39 @@ make superuser  # optional: Django admin at http://localhost:8080/api/v1/auth/ad
 Other useful targets: `make logs SERVICE=billing-worker`, `make ps`, `make down`,
 `make clean` (also deletes volumes), `make up-observability` (adds Prometheus and Jaeger).
 
+**Without `make`** (e.g. a fresh WSL distribution), run the same steps directly:
+
+```bash
+cp -n .env.example .env
+docker compose -f infrastructure/docker-compose.yml --env-file .env up -d --build
+C="docker compose -f infrastructure/docker-compose.yml --env-file .env exec -T"
+$C auth-service python manage.py migrate --noinput
+$C billing-service python manage.py migrate --noinput && $C billing-service python manage.py seed_plans
+for s in hosting-service domain-service support-service; do $C $s alembic upgrade head; done
+```
+
+Health: `curl http://localhost:8080/healthz` (liveness) and `/readyz` (checks Redis).
+
+The front-ends run next to the stack and talk to the gateway (`NEXT_PUBLIC_API_URL=http://localhost:8080`),
+which already allows their origins in `CORS_ALLOWED_ORIGINS`:
+
+| App | Repository | Dev server |
+|---|---|---|
+| Sign-in / registration | [auth-xosting](https://github.com/shamshodbekdev/auth-xosting) | http://localhost:3002 |
+| Admin panel | [admin-xosting](https://github.com/shamshodbekdev/admin-xosting) | http://localhost:3003 |
+| Customer dashboard | [my-xosting](https://github.com/shamshodbekdev/my-xosting) | http://localhost:3004 |
+
+Create the first Super Admin for the admin panel with
+`$C auth-service python manage.py createsuperuser` (role `admin`).
+
+**Small machines / WSL 2.** The full stack needs about 2 GB of RAM on top of the
+front-end dev servers. On hosts with less (WSL 2 defaults to half the host's memory),
+set `WEB_CONCURRENCY=1`, `CELERY_CONCURRENCY=1` and `GUNICORN_TIMEOUT=180` in `.env`, or
+give WSL more memory in `%UserProfile%\.wslconfig` (`[wsl2]` → `memory=8GB`). If image
+builds fail with `error getting credentials` (Docker Desktop's credential helper timing
+out under WSL), build with a config that has no `credsStore`, since public images need none:
+`mkdir -p /tmp/dockercfg && echo '{}' > /tmp/dockercfg/config.json && DOCKER_CONFIG=/tmp/dockercfg docker compose ... build`.
+
 > **ISPmanager in development:** `hosting-service` talks to the panel set in
 > `ISPMANAGER_URL`. Without a reachable panel, accounts move to `failed` with a
 > descriptive `last_error` (which is the intended behaviour). Point it at a test panel to provision for real.
@@ -366,6 +409,16 @@ make lint                       # local ruff + gofmt + go vet (needs local toolc
 Each Dockerfile has a `test` stage that runs the linters and the test suite against the
 exact dependency set of the production image, so `make test` needs nothing but Docker,
 and CI runs the same thing.
+
+The Django suites use in-memory SQLite for speed, which ignores row locks. CI therefore
+runs auth-service and billing-service a second time against PostgreSQL 17. Locally, point
+`DATABASE_URL` at the compose database (the test runner creates and drops its own
+`test_*` database):
+
+```bash
+docker run --rm --network xosting_backend -e DATABASE_URL=postgres://postgres:<POSTGRES_PASSWORD>@postgres:5432/ci \
+  $(docker build -q --target test -f infrastructure/docker/billing-service.Dockerfile .) pytest -q
+```
 
 | Service | Highlights of what is covered |
 |---|---|
@@ -475,6 +528,51 @@ environment and fail fast on startup if a required value is missing.
 | **Async SQLAlchemy 2 + Alembic** for FastAPI services | Non-blocking I/O for services that call external APIs (ISPmanager, RDAP) and hold WebSockets. |
 | **Django for auth and billing** | Mature ORM transactions and row locking, admin back-office, and a DRF/SimpleJWT ecosystem suited to identity and money. |
 | **Test stage in every Dockerfile** | CI and developers run the same command against the same dependencies as production. |
+
+## Project status
+
+Verified end to end on the local Docker Compose stack (2026-11-30) with all three
+front-ends, through the gateway exactly as the browser apps call it:
+
+| Flow | Result |
+|---|---|
+| CORS preflight from xosting.net, auth./my./admin.xosting.net and localhost:3000/3002/3003/3004 | allowed with credentials; other origins get no CORS headers |
+| Register → login → HttpOnly session cookie → dashboard restores the session by refresh | ✅ |
+| JWT issued by auth-service accepted by billing, hosting, domain and support; garbage/missing tokens → 401 at the gateway | ✅ |
+| Dashboard overview data (wallet, invoices, subscriptions, hosting, domains, plans) | ✅ |
+| Deposit with receipt → admin sees it, opens the receipt, approves → balance credited | ✅ |
+| Customer cannot approve deposits (403) or sign in to the admin panel (403) | ✅ |
+| Admin panel lists: customers, plans, orders, invoices, wallets, tickets | ✅ |
+| Order a hosting plan → pay from balance → subscription active | ✅ |
+| Staff creates the hosting account → provisioning runs | ✅ (ends `failed` with a placeholder ISPmanager, as documented) |
+| Support ticket → live chat over `/ws/support/tickets/{id}` via the gateway → staff sees the message | ✅ |
+| HUMO Auto Pay on PostgreSQL: unique amount, bot message parsed and matched, wallet credited once, admin switch | ✅ |
+| Logout revokes the session | ✅ |
+
+Test suites on the same day: auth 27, billing 103 (also on PostgreSQL), hosting 12,
+domain 12, support 6, plus `go vet` and `go test` for api-gateway and
+notification-service. All pass. The three front-ends pass `eslint` and `tsc --noEmit`
+and produce complete `next build` output.
+
+### Known issues and limitations
+
+- **ISPmanager** is a placeholder in `.env.example`; hosting accounts end in `failed`
+  until `ISPMANAGER_URL` points at a real or test panel. Provisioning is triggered by
+  staff (`POST /api/v1/hosting/accounts`), not yet by `subscription.activated`.
+- **Payment providers** are seeded disabled; enable and configure them in the billing
+  Django admin. Online top-ups cannot complete locally without provider credentials.
+- **HUMO Auto Pay** needs `HUMO_CARDS`, Telegram API credentials and a session string,
+  and the `humo` compose profile. It was verified with recorded @HUMOcardbot messages,
+  not against live Telegram.
+- The gateway's own health endpoints are `/healthz` and `/readyz` (port 8080); there is
+  no `/health`.
+- Front-end dev servers alongside the full stack need roughly 4 GB of RAM in WSL 2. With
+  less, the first page compile can take longer than 10 minutes.
+- `next/font/google` downloads Inter at build time; builds fail with
+  `Failed to fetch Inter from Google Fonts` if the network to Google is unreliable.
+  Retrying works.
+- The first request to a cold Python service can exceed the gateway's 30s upstream
+  timeout on very slow hosts (504); later requests are fast.
 
 ## Roadmap
 
