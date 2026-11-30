@@ -40,6 +40,43 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
+  # The unit tests above use in-memory SQLite, which ignores row locks. Run the
+  # Django suites against PostgreSQL as well so locking queries (SELECT ... FOR
+  # UPDATE over outer joins, with DISTINCT) fail here rather than in production.
+  postgres:
+    name: test on PostgreSQL (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [auth-service, billing-service]
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build test image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infrastructure/docker/${{ matrix.service }}.Dockerfile
+          target: test
+          load: true
+          tags: ${{ matrix.service }}:test
+          cache-from: type=gha,scope=${{ matrix.service }}
+      - name: Tests on PostgreSQL
+        run: |
+          docker run --rm --network host \
+            -e DATABASE_URL=postgres://postgres:postgres@localhost:5432/ci \
+            ${{ matrix.service }}:test pytest -q -p no:cacheprovider
+
   manifests:
     name: validate kubernetes manifests
     runs-on: ubuntu-latest

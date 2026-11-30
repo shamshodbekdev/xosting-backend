@@ -145,8 +145,12 @@ def record_payment(
             raise BillingError("Idempotency key was already used for another invoice.")
         return PaymentResult(existing, created=False)
 
+    # of=("self",): the subscription join is an outer join (nullable FK), which
+    # PostgreSQL refuses to lock; only the invoice row needs the lock.
     invoice = (
-        Invoice.objects.select_for_update().select_related("subscription__plan").get(pk=invoice_id)
+        Invoice.objects.select_for_update(of=("self",))
+        .select_related("subscription__plan")
+        .get(pk=invoice_id)
     )
     if invoice.status not in Invoice.PAYABLE_STATUSES:
         raise BillingError(f"Invoice is {invoice.status} and cannot be paid.")
@@ -270,7 +274,7 @@ def process_overdue_invoices(now: datetime | None = None) -> dict[str, int]:
 
     with transaction.atomic():
         newly_overdue = list(
-            Invoice.objects.select_for_update()
+            Invoice.objects.select_for_update(of=("self",))
             .filter(status=Invoice.Status.OPEN, due_at__lt=now)
             .exclude(kind=Invoice.Kind.TOPUP)
             .select_related("subscription")
@@ -288,14 +292,14 @@ def process_overdue_invoices(now: datetime | None = None) -> dict[str, int]:
         stats["overdue"] = len(newly_overdue)
 
     with transaction.atomic():
-        to_suspend = (
-            Subscription.objects.select_for_update()
-            .filter(
-                status=Subscription.Status.PAST_DUE,
-                invoices__status=Invoice.Status.OVERDUE,
-                invoices__due_at__lt=grace_deadline,
-            )
-            .distinct()
+        # PostgreSQL rejects FOR UPDATE with DISTINCT, so lock the rows by id.
+        overdue_ids = Subscription.objects.filter(
+            status=Subscription.Status.PAST_DUE,
+            invoices__status=Invoice.Status.OVERDUE,
+            invoices__due_at__lt=grace_deadline,
+        ).values("pk")
+        to_suspend = Subscription.objects.select_for_update().filter(
+            pk__in=overdue_ids, status=Subscription.Status.PAST_DUE
         )
         for subscription in to_suspend:
             subscription.status = Subscription.Status.SUSPENDED
