@@ -33,15 +33,15 @@ class PaymentResult:
     created: bool
 
 
-def _next_invoice_number(now: datetime) -> str:
+def next_invoice_number(now: datetime) -> str:
     sequence, _ = InvoiceSequence.objects.select_for_update().get_or_create(year=now.year)
     sequence.last_value += 1
     sequence.save(update_fields=["last_value"])
     return f"INV-{now.year}-{sequence.last_value:06d}"
 
 
-def _period_end(start: datetime, plan: Plan) -> datetime:
-    return start + relativedelta(months=plan.period_months)
+def _period_end(start: datetime, months: int) -> datetime:
+    return start + relativedelta(months=months)
 
 
 def _invoice_payload(invoice: Invoice) -> dict:
@@ -64,24 +64,32 @@ def _issue_invoice(
     due_at: datetime,
 ) -> Invoice:
     plan = subscription.plan
+    months = subscription.period_months
+    try:
+        price = plan.price_for(months)
+    except ValueError as exc:
+        raise BillingError(str(exc)) from exc
     invoice = Invoice.objects.create(
-        number=_next_invoice_number(now),
+        number=next_invoice_number(now),
         user_id=subscription.user_id,
         subscription=subscription,
         kind=kind,
         currency=plan.currency,
-        total=plan.price,
+        total=price,
         period_start=period_start,
-        period_end=_period_end(period_start, plan) if period_start else None,
+        period_end=_period_end(period_start, months) if period_start else None,
         issued_at=now,
         due_at=due_at,
     )
+    description = f"{plan.name} — {months} month(s)"
+    if subscription.resource_ref:
+        description += f" — {subscription.resource_ref}"
     InvoiceLine.objects.create(
         invoice=invoice,
-        description=f"{plan.name} — {plan.period_months} month(s)",
+        description=description,
         quantity=1,
-        unit_price=plan.price,
-        amount=plan.price,
+        unit_price=price,
+        amount=price,
     )
     publish_event(
         "invoice.created", user_id=str(invoice.user_id), payload=_invoice_payload(invoice)
@@ -90,11 +98,22 @@ def _issue_invoice(
 
 
 @transaction.atomic
-def subscribe(user_id: str, plan: Plan) -> tuple[Subscription, Invoice]:
+def subscribe(
+    user_id: str,
+    plan: Plan,
+    *,
+    period_months: int | None = None,
+    resource_ref: str = "",
+) -> tuple[Subscription, Invoice]:
     if not plan.is_active:
         raise BillingError("This plan is no longer available.")
+    months = period_months or plan.period_months
+    if months not in plan.billing_periods:
+        raise BillingError(f"This plan cannot be billed every {months} month(s).")
     now = timezone.now()
-    subscription = Subscription.objects.create(user_id=user_id, plan=plan)
+    subscription = Subscription.objects.create(
+        user_id=user_id, plan=plan, period_months=months, resource_ref=resource_ref
+    )
     invoice = _issue_invoice(
         subscription,
         kind=Invoice.Kind.NEW,
@@ -152,6 +171,10 @@ def record_payment(
 
     if invoice.subscription is not None:
         _apply_paid_period(invoice, now)
+    elif invoice.kind == Invoice.Kind.TOPUP:
+        from . import wallet  # local import: wallet builds on this module
+
+        wallet.settle_topup(invoice, now=now)
     return PaymentResult(payment, created=True)
 
 
@@ -166,7 +189,7 @@ def _apply_paid_period(invoice: Invoice, now: datetime) -> None:
         start = subscription.current_period_end
     if not was_provisioned:
         subscription.current_period_start = start
-    subscription.current_period_end = _period_end(start, plan)
+    subscription.current_period_end = _period_end(start, subscription.period_months)
     subscription.status = Subscription.Status.ACTIVE
     subscription.save()
 
@@ -249,6 +272,7 @@ def process_overdue_invoices(now: datetime | None = None) -> dict[str, int]:
         newly_overdue = list(
             Invoice.objects.select_for_update()
             .filter(status=Invoice.Status.OPEN, due_at__lt=now)
+            .exclude(kind=Invoice.Kind.TOPUP)
             .select_related("subscription")
         )
         for invoice in newly_overdue:
@@ -288,6 +312,31 @@ def process_overdue_invoices(now: datetime | None = None) -> dict[str, int]:
 
     logger.info("overdue invoices processed", extra=stats)
     return stats
+
+
+def expire_stale_topups(now: datetime | None = None) -> int:
+    """Void unpaid online top-ups past their due date and close their deposits."""
+    from .models import Deposit
+
+    now = now or timezone.now()
+    expired = 0
+    with transaction.atomic():
+        stale = Invoice.objects.select_for_update().filter(
+            kind=Invoice.Kind.TOPUP, status=Invoice.Status.OPEN, due_at__lt=now
+        )
+        for invoice in stale:
+            invoice.status = Invoice.Status.VOID
+            invoice.save(update_fields=["status", "updated_at"])
+            Deposit.objects.filter(invoice=invoice, status=Deposit.Status.PENDING).update(
+                status=Deposit.Status.REJECTED,
+                reject_reason="Payment was not completed in time.",
+                reviewed_at=now,
+                updated_at=now,
+            )
+            expired += 1
+    if expired:
+        logger.info("stale top-ups expired", extra={"count": expired})
+    return expired
 
 
 def expire_cancelled_subscriptions(now: datetime | None = None) -> int:

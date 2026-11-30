@@ -5,7 +5,7 @@ from rest_framework.throttling import SimpleRateThrottle
 pytestmark = pytest.mark.django_db
 
 # DRF binds throttle rates at import time, so patch the class attribute directly.
-RATES = {"login": "2/min", "register": "2/min", "password": "2/min"}
+RATES = {"login": "2/min", "refresh": "2/min", "register": "2/min", "password": "2/min"}
 
 
 class _BrokenCache:

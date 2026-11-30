@@ -11,6 +11,7 @@ data:
   JWT_AUDIENCE: xosting-api
   JWT_ACCESS_TTL_MINUTES: "15"
   JWT_REFRESH_TTL_DAYS: "7"
+  AUTH_COOKIE_SECURE: "true"
   OTEL_EXPORTER_OTLP_ENDPOINT: ""
 
   # Service discovery (cluster DNS)
@@ -33,8 +34,11 @@ data:
   BILLING_INVOICE_DUE_DAYS: "3"
   BILLING_RENEWAL_LEAD_DAYS: "7"
   BILLING_SUSPEND_GRACE_DAYS: "5"
+  WALLET_MIN_DEPOSIT: "1000"
+  WALLET_MAX_DEPOSIT: "50000000"
+  WALLET_RECEIPT_MAX_MB: "5"
   PAYMENTS_PUBLIC_BASE_URL: https://api.xosting.net
-  PAYMENTS_RETURN_URL: https://xosting.net/billing/invoices
+  PAYMENTS_RETURN_URL: https://my.xosting.net/dashboard/deposit
 
   # hosting-service
   ISPMANAGER_URL: https://panel.xosting.net:1500
@@ -58,5 +62,5 @@ data:
   RATE_LIMIT_DEFAULT: "300"
   RATE_LIMIT_AUTH: "10"
   RATE_LIMIT_WINDOW: 1m
-  CORS_ALLOWED_ORIGINS: https://xosting.net,https://my.xosting.net
+  CORS_ALLOWED_ORIGINS: https://xosting.net,https://auth.xosting.net,https://my.xosting.net,https://admin.xosting.net
   TRUSTED_PROXIES: 10.0.0.0/8

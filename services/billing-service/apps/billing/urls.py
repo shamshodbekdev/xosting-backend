@@ -1,3 +1,4 @@
+from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from . import views
@@ -6,7 +7,14 @@ app_name = "billing"
 
 router = SimpleRouter(trailing_slash=False)
 router.register("plans", views.PlanViewSet, basename="plan")
+router.register("manage/plans", views.ManagedPlanViewSet, basename="managed-plan")
 router.register("subscriptions", views.SubscriptionViewSet, basename="subscription")
 router.register("invoices", views.InvoiceViewSet, basename="invoice")
+router.register("deposits", views.DepositViewSet, basename="deposit")
 
-urlpatterns = router.urls
+urlpatterns = [
+    path("wallet", views.WalletView.as_view(), name="wallet"),
+    path("wallet/transactions", views.WalletTransactionListView.as_view(), name="wallet-ledger"),
+    path("wallets", views.WalletListView.as_view(), name="wallets"),
+    *router.urls,
+]

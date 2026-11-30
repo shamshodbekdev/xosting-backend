@@ -56,7 +56,7 @@ func Load() (Config, error) {
 		JWTIssuer:         getenv("JWT_ISSUER", "xosting-auth"),
 		JWTAudience:       getenv("JWT_AUDIENCE", "xosting-api"),
 		RedisURL:          getenv("REDIS_URL", "redis://localhost:6379/0"),
-		CORSAllowedOrigin: splitList(getenv("CORS_ALLOWED_ORIGINS", "https://xosting.net,https://my.xosting.net")),
+		CORSAllowedOrigin: splitList(getenv("CORS_ALLOWED_ORIGINS", "https://xosting.net,https://auth.xosting.net,https://my.xosting.net,https://admin.xosting.net")),
 	}
 	if len(cfg.JWTSecret) < 32 {
 		return cfg, fmt.Errorf("JWT_SECRET must be at least 32 characters")

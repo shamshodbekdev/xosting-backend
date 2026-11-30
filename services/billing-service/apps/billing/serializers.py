@@ -1,9 +1,24 @@
+from django.conf import settings
+from django.utils.text import slugify
 from rest_framework import serializers
 
-from .models import Invoice, InvoiceLine, Payment, Plan, Subscription
+from .models import (
+    Deposit,
+    Invoice,
+    InvoiceLine,
+    Payment,
+    Plan,
+    Subscription,
+    Wallet,
+    WalletTransaction,
+)
+
+BILLING_CYCLES = {"monthly": 1, "yearly": 12}
 
 
 class PlanSerializer(serializers.ModelSerializer):
+    billing_periods = serializers.ListField(child=serializers.IntegerField(), read_only=True)
+
     class Meta:
         model = Plan
         fields = [
@@ -12,14 +27,67 @@ class PlanSerializer(serializers.ModelSerializer):
             "service_type",
             "description",
             "price",
+            "annual_price",
             "currency",
             "period_months",
+            "billing_periods",
             "features",
+            "is_popular",
         ]
+
+
+class ManagedPlanSerializer(serializers.ModelSerializer):
+    """Staff view of a plan, including hidden ones."""
+
+    code = serializers.SlugField(max_length=64, required=False)
+    billing_periods = serializers.ListField(child=serializers.IntegerField(), read_only=True)
+
+    class Meta:
+        model = Plan
+        fields = [
+            "code",
+            "name",
+            "service_type",
+            "description",
+            "price",
+            "annual_price",
+            "currency",
+            "period_months",
+            "billing_periods",
+            "features",
+            "is_active",
+            "is_popular",
+            "sort_order",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def validate_features(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Features must be a JSON object.")
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        if self.instance is None and not attrs.get("code"):
+            base = slugify(f"{attrs.get('service_type', 'plan')}-{attrs.get('name', '')}")[:56]
+            code, suffix = base or "plan", 2
+            while Plan.objects.filter(code=code).exists():
+                code = f"{base}-{suffix}"
+                suffix += 1
+            attrs["code"] = code
+        elif (
+            self.instance is not None
+            and attrs.get("code", self.instance.code) != self.instance.code
+        ):
+            raise serializers.ValidationError({"code": "The plan code cannot be changed."})
+        return attrs
 
 
 class SubscriptionSerializer(serializers.ModelSerializer):
     plan = PlanSerializer(read_only=True)
+    amount = serializers.SerializerMethodField(help_text="Price of one billing period.")
+    open_invoice = serializers.SerializerMethodField(help_text="Latest unpaid invoice, if any.")
 
     class Meta:
         model = Subscription
@@ -28,24 +96,49 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "user_id",
             "plan",
             "status",
+            "period_months",
+            "amount",
             "auto_renew",
             "current_period_start",
             "current_period_end",
             "cancelled_at",
             "resource_ref",
+            "open_invoice",
             "created_at",
         ]
         read_only_fields = fields
 
+    def get_amount(self, obj: Subscription) -> str | None:
+        try:
+            return str(obj.plan.price_for(obj.period_months))
+        except ValueError:
+            return None
+
+    def get_open_invoice(self, obj: Subscription) -> str | None:
+        invoices = [
+            i for i in obj.invoices.all() if i.status in Invoice.PAYABLE_STATUSES
+        ]  # prefetched
+        return str(invoices[0].pk) if invoices else None
+
 
 class SubscribeSerializer(serializers.Serializer):
     plan_code = serializers.SlugField()
+    billing_cycle = serializers.ChoiceField(choices=sorted(BILLING_CYCLES), required=False)
+    resource_ref = serializers.CharField(
+        max_length=128,
+        required=False,
+        default="",
+        help_text="What the subscription is for, e.g. the domain of a hosting plan.",
+    )
 
     def validate_plan_code(self, value: str) -> Plan:
         try:
             return Plan.objects.get(code=value, is_active=True)
         except Plan.DoesNotExist as exc:
             raise serializers.ValidationError("Unknown or inactive plan.") from exc
+
+    def validate_resource_ref(self, value: str) -> str:
+        return value.strip().lower()
 
 
 class InvoiceLineSerializer(serializers.ModelSerializer):
@@ -56,6 +149,14 @@ class InvoiceLineSerializer(serializers.ModelSerializer):
 
 class InvoiceSerializer(serializers.ModelSerializer):
     lines = InvoiceLineSerializer(many=True, read_only=True)
+    plan_code = serializers.SerializerMethodField()
+    plan_name = serializers.SerializerMethodField()
+    service_type = serializers.SerializerMethodField()
+    period_months = serializers.SerializerMethodField()
+    resource_ref = serializers.SerializerMethodField()
+    payment_provider = serializers.SerializerMethodField(
+        help_text="How the invoice was paid (succeeded payment)."
+    )
 
     class Meta:
         model = Invoice
@@ -74,8 +175,42 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "due_at",
             "paid_at",
             "lines",
+            "plan_code",
+            "plan_name",
+            "service_type",
+            "period_months",
+            "resource_ref",
+            "payment_provider",
         ]
         read_only_fields = fields
+
+    @staticmethod
+    def _subscription(obj: Invoice) -> Subscription | None:
+        return obj.subscription if obj.subscription_id else None
+
+    def get_plan_code(self, obj: Invoice) -> str | None:
+        sub = self._subscription(obj)
+        return sub.plan.code if sub else None
+
+    def get_plan_name(self, obj: Invoice) -> str | None:
+        sub = self._subscription(obj)
+        return sub.plan.name if sub else None
+
+    def get_service_type(self, obj: Invoice) -> str | None:
+        sub = self._subscription(obj)
+        return sub.plan.service_type if sub else None
+
+    def get_period_months(self, obj: Invoice) -> int | None:
+        sub = self._subscription(obj)
+        return sub.period_months if sub else None
+
+    def get_resource_ref(self, obj: Invoice) -> str:
+        sub = self._subscription(obj)
+        return sub.resource_ref if sub else ""
+
+    def get_payment_provider(self, obj: Invoice) -> str | None:
+        succeeded = [p for p in obj.payments.all() if p.status == Payment.Status.SUCCEEDED]
+        return succeeded[0].provider if succeeded else None
 
 
 class PaymentSerializer(serializers.ModelSerializer):
@@ -96,5 +231,106 @@ class PaymentSerializer(serializers.ModelSerializer):
 
 class RecordPaymentSerializer(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=14, decimal_places=2)
-    provider = serializers.ChoiceField(choices=Payment.Provider.choices)
+    # Balance payments go through ``pay-with-balance`` so the wallet is debited.
+    provider = serializers.ChoiceField(
+        choices=[c for c in Payment.Provider.choices if c[0] != Payment.Provider.BALANCE]
+    )
     provider_transaction_id = serializers.CharField(max_length=128, required=False, default="")
+
+
+# ------------------------------------------------------------------ wallet ---
+
+
+class WalletSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Wallet
+        fields = ["user_id", "balance", "currency", "updated_at"]
+        read_only_fields = fields
+
+
+class WalletTransactionSerializer(serializers.ModelSerializer):
+    deposit_number = serializers.CharField(source="deposit.number", default=None, read_only=True)
+    deposit_method = serializers.CharField(source="deposit.method", default=None, read_only=True)
+    invoice_number = serializers.CharField(source="invoice.number", default=None, read_only=True)
+
+    class Meta:
+        model = WalletTransaction
+        fields = [
+            "id",
+            "kind",
+            "amount",
+            "balance_after",
+            "currency",
+            "description",
+            "deposit",
+            "deposit_number",
+            "deposit_method",
+            "invoice",
+            "invoice_number",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class DepositSerializer(serializers.ModelSerializer):
+    has_receipt = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = Deposit
+        fields = [
+            "id",
+            "number",
+            "user_id",
+            "amount",
+            "currency",
+            "method",
+            "channel",
+            "status",
+            "payer_account",
+            "comment",
+            "has_receipt",
+            "receipt_content_type",
+            "invoice",
+            "reviewed_by",
+            "reviewed_at",
+            "reject_reason",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class DepositCreateSerializer(serializers.Serializer):
+    """Online methods need only an amount; manual transfers need a receipt image."""
+
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+    method = serializers.ChoiceField(choices=Deposit.Method.choices)
+    receipt = serializers.FileField(required=False)
+    payer_account = serializers.CharField(max_length=128, required=False, default="")
+    comment = serializers.CharField(max_length=500, required=False, default="", allow_blank=True)
+
+    def validate(self, attrs: dict) -> dict:
+        if attrs["method"] in Deposit.MANUAL_METHODS:
+            receipt = attrs.get("receipt")
+            if receipt is None:
+                raise serializers.ValidationError({"receipt": "A payment receipt is required."})
+            if receipt.size > settings.WALLET_RECEIPT_MAX_BYTES:
+                limit_mb = settings.WALLET_RECEIPT_MAX_BYTES // (1024 * 1024)
+                raise serializers.ValidationError(
+                    {"receipt": f"The receipt must not exceed {limit_mb} MB."}
+                )
+        return attrs
+
+
+class DepositRejectSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=500, required=False, default="", allow_blank=True)
+
+
+class CheckoutSessionSerializer(serializers.Serializer):
+    provider = serializers.CharField()
+    account = serializers.CharField()
+    payment_url = serializers.URLField(allow_null=True)
+
+
+class DepositCreatedSerializer(serializers.Serializer):
+    deposit = DepositSerializer()
+    checkout = CheckoutSessionSerializer(allow_null=True)

@@ -132,3 +132,13 @@ def test_websocket_receives_messages_posted_via_rest_and_ws(
         for m in client.get(f"{URL}/{ticket_id}", headers=customer_headers).json()["messages"]
     ]
     assert bodies == ["Help!", "We are on it", "Thanks!"]
+
+
+def test_ticket_list_reports_message_counts(client, customer_headers, staff_headers):
+    ticket = _open_ticket(client, customer_headers).json()
+    assert ticket["message_count"] == 1
+    client.post(f"{URL}/{ticket['id']}/messages", json={"body": "On it"}, headers=staff_headers)
+
+    listed = client.get(URL, headers=staff_headers).json()
+
+    assert [(t["id"], t["message_count"]) for t in listed] == [(ticket["id"], 2)]

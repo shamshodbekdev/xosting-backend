@@ -1,27 +1,61 @@
-from django.db.models import QuerySet
-from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import mixins, permissions, status, viewsets
-from rest_framework.decorators import action
-from rest_framework.exceptions import APIException, ValidationError
-from rest_framework.response import Response
+import logging
 
-from . import services
-from .models import Invoice, Plan, Subscription
+from django.conf import settings
+from django.db.models import QuerySet
+from django.http import HttpResponse
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from rest_framework import generics, mixins, permissions, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import APIException, NotFound, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.payments import services as payments
+from apps.payments.providers.base import ProviderError, ProviderMisconfigured
+
+from . import services, wallet
+from .models import Deposit, Invoice, Plan, Subscription, Wallet, WalletTransaction
 from .permissions import IsStaff
 from .serializers import (
+    BILLING_CYCLES,
+    DepositCreatedSerializer,
+    DepositCreateSerializer,
+    DepositRejectSerializer,
+    DepositSerializer,
     InvoiceSerializer,
+    ManagedPlanSerializer,
     PaymentSerializer,
     PlanSerializer,
     RecordPaymentSerializer,
     SubscribeSerializer,
     SubscriptionSerializer,
+    WalletSerializer,
+    WalletTransactionSerializer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class Conflict(APIException):
     status_code = status.HTTP_409_CONFLICT
     default_code = "conflict"
     default_detail = "The request conflicts with the current state of the resource."
+
+
+class InsufficientFundsError(Conflict):
+    default_code = "insufficient_funds"
+    default_detail = "Insufficient balance."
+
+
+class ProviderUnavailableError(Conflict):
+    default_code = "provider_unavailable"
+    default_detail = "This payment method is currently unavailable."
+
+
+class BadGateway(APIException):
+    status_code = status.HTTP_502_BAD_GATEWAY
+    default_code = "provider_error"
+    default_detail = "The payment provider could not process the request."
 
 
 class OwnedQuerysetMixin:
@@ -63,15 +97,27 @@ class SubscriptionViewSet(
     serializer_class = SubscriptionSerializer
 
     def get_queryset(self) -> QuerySet:
-        return self.scope_queryset(Subscription.objects.select_related("plan"))
+        queryset = self.scope_queryset(
+            Subscription.objects.select_related("plan").prefetch_related("invoices")
+        )
+        if status_filter := self.request.query_params.get("status"):
+            queryset = queryset.filter(status=status_filter)
+        if service_type := self.request.query_params.get("service_type"):
+            queryset = queryset.filter(plan__service_type=service_type)
+        return queryset
 
     @extend_schema(request=SubscribeSerializer, responses={201: SubscriptionSerializer})
     def create(self, request) -> Response:
         serializer = SubscribeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        cycle = data.get("billing_cycle")
         try:
             subscription, invoice = services.subscribe(
-                str(request.user.id), serializer.validated_data["plan_code"]
+                str(request.user.id),
+                data["plan_code"],
+                period_months=BILLING_CYCLES[cycle] if cycle else None,
+                resource_ref=data["resource_ref"],
             )
         except services.BillingError as exc:
             raise Conflict(str(exc)) from exc
@@ -95,9 +141,40 @@ class InvoiceViewSet(OwnedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
     serializer_class = InvoiceSerializer
 
     def get_queryset(self) -> QuerySet:
-        queryset = self.scope_queryset(Invoice.objects.prefetch_related("lines"))
-        status_filter = self.request.query_params.get("status")
-        return queryset.filter(status=status_filter) if status_filter else queryset
+        queryset = self.scope_queryset(
+            Invoice.objects.select_related("subscription__plan").prefetch_related(
+                "lines", "payments"
+            )
+        )
+        params = self.request.query_params
+        if status_filter := params.get("status"):
+            queryset = queryset.filter(status__in=status_filter.split(","))
+        if kind := params.get("kind"):
+            queryset = queryset.filter(kind__in=kind.split(","))
+        elif params.get("include_topups") != "true":
+            # Top-up invoices are internal plumbing of online deposits.
+            queryset = queryset.exclude(kind=Invoice.Kind.TOPUP)
+        return queryset
+
+    @extend_schema(
+        request=None,
+        responses={200: InvoiceSerializer, 409: OpenApiResponse(description="Insufficient funds")},
+    )
+    @action(detail=True, methods=["post"], url_path="pay-with-balance")
+    def pay_with_balance(self, request, pk=None) -> Response:
+        """Pay one of the caller's own invoices from their account balance."""
+        invoice = self.get_object()
+        if str(invoice.user_id) != str(request.user.id):
+            raise NotFound("Invoice not found.")
+        try:
+            wallet.pay_invoice_with_balance(str(invoice.pk), user_id=str(request.user.id))
+        except wallet.InsufficientFunds as exc:
+            raise InsufficientFundsError(
+                {"detail": str(exc), "shortfall": str(exc.shortfall)}
+            ) from exc
+        except services.BillingError as exc:
+            raise Conflict(str(exc)) from exc
+        return Response(InvoiceSerializer(self.get_queryset().get(pk=invoice.pk)).data)
 
     @extend_schema(
         request=RecordPaymentSerializer,
@@ -128,3 +205,193 @@ class InvoiceViewSet(OwnedQuerysetMixin, viewsets.ReadOnlyModelViewSet):
             PaymentSerializer(result.payment).data,
             status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK,
         )
+
+
+class ManagedPlanViewSet(viewsets.ModelViewSet):
+    """Staff catalogue management, including hidden (inactive) plans."""
+
+    serializer_class = ManagedPlanSerializer
+    permission_classes = [IsStaff]
+    lookup_field = "code"
+    pagination_class = None
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self) -> QuerySet:
+        queryset = Plan.objects.all()
+        service_type = self.request.query_params.get("service_type")
+        return queryset.filter(service_type=service_type) if service_type else queryset
+
+    def perform_destroy(self, instance: Plan) -> None:
+        if instance.subscriptions.exists():
+            raise Conflict("This plan has subscriptions. Hide it instead of deleting it.")
+        instance.delete()
+
+
+# ------------------------------------------------------------------ wallet ---
+
+
+class WalletView(APIView):
+    """The caller's prepaid balance."""
+
+    @extend_schema(responses=WalletSerializer)
+    def get(self, request) -> Response:
+        return Response(WalletSerializer(wallet.get_wallet(str(request.user.id))).data)
+
+
+class WalletTransactionListView(generics.ListAPIView):
+    """Ledger of the caller's balance (staff: ``?user_id=``)."""
+
+    serializer_class = WalletTransactionSerializer
+
+    def get_queryset(self) -> QuerySet:
+        queryset = WalletTransaction.objects.select_related("deposit", "invoice")
+        user = self.request.user
+        if user.is_staff and (user_id := self.request.query_params.get("user_id")):
+            return queryset.filter(user_id=user_id)
+        return queryset.filter(user_id=user.id)
+
+
+class WalletListView(generics.ListAPIView):
+    """Staff: balances of many customers (``?user_id=a,b,c``)."""
+
+    serializer_class = WalletSerializer
+    permission_classes = [IsStaff]
+
+    def get_queryset(self) -> QuerySet:
+        queryset = Wallet.objects.order_by("-updated_at")
+        if ids := [i for i in self.request.query_params.get("user_id", "").split(",") if i]:
+            queryset = queryset.filter(user_id__in=ids)
+        return queryset
+
+
+def _start_topup_checkout(deposit: Deposit):
+    """Open a checkout for the top-up invoice: the method's own provider, else the aggregator."""
+    candidates = [deposit.method]
+    fallback = settings.WALLET_FALLBACK_PROVIDER
+    if fallback and fallback != deposit.method:
+        candidates.append(fallback)
+    for key in candidates:
+        try:
+            return key, payments.start_checkout(deposit.invoice, key)
+        except payments.ProviderUnavailable:
+            continue
+    raise ProviderUnavailableError()
+
+
+class DepositViewSet(
+    OwnedQuerysetMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Balance top-ups. Customers see their own; staff review manual transfers."""
+
+    serializer_class = DepositSerializer
+
+    def get_queryset(self) -> QuerySet:
+        queryset = self.scope_queryset(Deposit.objects.defer("receipt"))
+        params = self.request.query_params
+        if status_filter := params.get("status"):
+            queryset = queryset.filter(status__in=status_filter.split(","))
+        if channel := params.get("channel"):
+            queryset = queryset.filter(channel=channel)
+        return queryset
+
+    @extend_schema(
+        request={
+            "multipart/form-data": DepositCreateSerializer,
+            "application/json": DepositCreateSerializer,
+        },
+        responses={201: DepositCreatedSerializer},
+    )
+    def create(self, request) -> Response:
+        serializer = DepositCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        user_id = str(request.user.id)
+        try:
+            if data["method"] in Deposit.MANUAL_METHODS:
+                receipt = data["receipt"]
+                deposit = wallet.create_manual_deposit(
+                    user_id,
+                    amount=data["amount"],
+                    method=data["method"],
+                    receipt=receipt.read(),
+                    receipt_name=receipt.name or "receipt",
+                    receipt_content_type=receipt.content_type or "",
+                    payer_account=data["payer_account"],
+                    comment=data["comment"],
+                )
+                checkout = None
+            else:
+                # Committed first: no database locks are held during the provider call.
+                deposit = wallet.create_online_deposit(
+                    user_id, amount=data["amount"], method=data["method"]
+                )
+                try:
+                    provider_key, session = _start_topup_checkout(deposit)
+                except Exception:
+                    wallet.abandon_online_deposit(str(deposit.pk))
+                    raise
+                checkout = {
+                    "provider": provider_key,
+                    "account": session.account,
+                    "payment_url": session.payment_url,
+                }
+        except wallet.InvalidReceipt as exc:
+            raise ValidationError({"receipt": str(exc)}) from exc
+        except services.BillingError as exc:
+            raise Conflict(str(exc)) from exc
+        except payments.PaymentError as exc:
+            raise Conflict(str(exc)) from exc
+        except ProviderMisconfigured as exc:
+            logger.error("top-up with misconfigured provider: %s", exc)
+            raise BadGateway("Payment provider is not configured.") from exc
+        except ProviderError as exc:
+            logger.warning("top-up checkout failed: %s", exc)
+            raise BadGateway() from exc
+
+        deposit = Deposit.objects.defer("receipt").get(pk=deposit.pk)
+        return Response(
+            {"deposit": DepositSerializer(deposit).data, "checkout": checkout},
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(responses={(200, "image/*"): OpenApiResponse(description="Receipt image")})
+    @action(detail=True, methods=["get"])
+    def receipt(self, request, pk=None) -> HttpResponse:
+        deposit = self.get_object()
+        content = Deposit.objects.filter(pk=deposit.pk).values_list("receipt", flat=True).first()
+        if not content:
+            raise NotFound("This deposit has no receipt.")
+        response = HttpResponse(bytes(content), content_type=deposit.receipt_content_type)
+        response["Content-Disposition"] = f'inline; filename="{deposit.number}"'
+        response["Cache-Control"] = "private, no-store"
+        response["Content-Security-Policy"] = "default-src 'none'"
+        return response
+
+    @extend_schema(request=None, responses=DepositSerializer)
+    @action(detail=True, methods=["post"], permission_classes=[IsStaff])
+    def approve(self, request, pk=None) -> Response:
+        deposit = self.get_object()
+        try:
+            deposit = wallet.approve_deposit(str(deposit.pk), reviewer_id=str(request.user.id))
+        except services.BillingError as exc:
+            raise Conflict(str(exc)) from exc
+        return Response(DepositSerializer(Deposit.objects.defer("receipt").get(pk=deposit.pk)).data)
+
+    @extend_schema(request=DepositRejectSerializer, responses=DepositSerializer)
+    @action(detail=True, methods=["post"], permission_classes=[IsStaff])
+    def reject(self, request, pk=None) -> Response:
+        serializer = DepositRejectSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        deposit = self.get_object()
+        try:
+            deposit = wallet.reject_deposit(
+                str(deposit.pk),
+                reviewer_id=str(request.user.id),
+                reason=serializer.validated_data["reason"],
+            )
+        except services.BillingError as exc:
+            raise Conflict(str(exc)) from exc
+        return Response(DepositSerializer(Deposit.objects.defer("receipt").get(pk=deposit.pk)).data)

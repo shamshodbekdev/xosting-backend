@@ -113,6 +113,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": ["apps.core.throttling.FailOpenScopedRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "login": env("THROTTLE_LOGIN", "10/min"),
+        "refresh": env("THROTTLE_REFRESH", "120/min"),
         "register": env("THROTTLE_REGISTER", "5/min"),
         "password": env("THROTTLE_PASSWORD", "5/min"),
     },
@@ -135,6 +136,15 @@ SIMPLE_JWT = {
     "AUTH_HEADER_TYPES": ("Bearer",),
     "TOKEN_OBTAIN_SERIALIZER": "apps.accounts.serializers.XostingTokenObtainPairSerializer",
 }
+
+# --- Browser sessions: refresh token in an HttpOnly cookie (see accounts/session.py)
+# The cookie is only ever sent to the auth endpoints. Leave the domain empty for a
+# host-only cookie on the API host (api.xosting.net), which every front-end
+# reaches with credentialed CORS requests.
+AUTH_COOKIE_PATH = env("AUTH_COOKIE_PATH", "/api/v1/auth")
+AUTH_COOKIE_DOMAIN = env("AUTH_COOKIE_DOMAIN", "") or None
+AUTH_COOKIE_SECURE = env_bool("AUTH_COOKIE_SECURE", not DEBUG)
+AUTH_COOKIE_SAMESITE = env("AUTH_COOKIE_SAMESITE", "Lax")
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "xosting.net Auth Service",

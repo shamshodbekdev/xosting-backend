@@ -66,10 +66,12 @@ var publicRules = []publicRule{
 }
 
 // credentialRules get the strict per-IP rate limit (brute-force protection).
+// Token refresh is deliberately excluded: it presents a signed, unguessable
+// token rather than a password, and browser apps refresh on every page load,
+// so the strict budget would lock out users sharing an IP (NAT, offices).
 var credentialRules = []publicRule{
 	{method: http.MethodPost, path: "/api/v1/auth/register"},
 	{method: http.MethodPost, path: "/api/v1/auth/token"},
-	{method: http.MethodPost, path: "/api/v1/auth/token/refresh"},
 	{method: http.MethodPost, path: "/api/v1/auth/password/change"},
 }
 

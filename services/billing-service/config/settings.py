@@ -1,5 +1,6 @@
 """billing-service settings. All configuration comes from the environment."""
 
+from decimal import Decimal
 from pathlib import Path
 
 import dj_database_url
@@ -144,6 +145,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "billing.expire_cancelled_subscriptions",
         "schedule": crontab(minute=30),
     },
+    "expire-stale-topups": {
+        "task": "billing.expire_stale_topups",
+        "schedule": crontab(minute=45),
+    },
     "sync-checkout-transactions": {
         "task": "payments.sync_checkout_transactions",
         "schedule": crontab(minute="*/5"),
@@ -155,6 +160,14 @@ BILLING_CURRENCY = env("BILLING_CURRENCY", "UZS")
 BILLING_INVOICE_DUE_DAYS = env_int("BILLING_INVOICE_DUE_DAYS", 3)
 BILLING_RENEWAL_LEAD_DAYS = env_int("BILLING_RENEWAL_LEAD_DAYS", 7)
 BILLING_SUSPEND_GRACE_DAYS = env_int("BILLING_SUSPEND_GRACE_DAYS", 5)
+
+# --- Wallet (prepaid balance) -----------------------------------------------------
+WALLET_MIN_DEPOSIT = Decimal(env("WALLET_MIN_DEPOSIT", "1000"))
+WALLET_MAX_DEPOSIT = Decimal(env("WALLET_MAX_DEPOSIT", "50000000"))
+WALLET_RECEIPT_MAX_BYTES = env_int("WALLET_RECEIPT_MAX_MB", 5) * 1024 * 1024
+# Online top-ups go through the provider matching the chosen method; when that
+# provider is disabled, this aggregator (CHECKOUT.UZ) is used instead.
+WALLET_FALLBACK_PROVIDER = env("WALLET_FALLBACK_PROVIDER", "checkout")
 
 # --- Payment providers ------------------------------------------------------------
 # Where providers send the customer after paying (``?invoice=<number>`` is appended).

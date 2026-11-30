@@ -1,14 +1,107 @@
+import hashlib
+import logging
+
 from django.contrib.auth import password_validation
+from django.core.cache import cache
 from rest_framework import serializers
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenObtainSerializer
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import User
+from .session import CLIENTS, REMEMBER_CLAIM
+
+logger = logging.getLogger(__name__)
+
+#: A rotated refresh token may be presented again for this long (concurrent
+#: tabs refreshing at the same moment) and receives the same new pair.
+ROTATION_GRACE_SECONDS = 30
 
 
 def issue_tokens(user: User) -> dict[str, str]:
     refresh = XostingTokenObtainPairSerializer.get_token(user)
     return {"access": str(refresh.access_token), "refresh": str(refresh)}
+
+
+def issue_refresh(user: User, *, remember: bool = False) -> RefreshToken:
+    """Mint a refresh token carrying the current identity claims."""
+    refresh = XostingTokenObtainPairSerializer.get_token(user)
+    refresh[REMEMBER_CLAIM] = bool(remember)
+    return refresh
+
+
+def revoke_sessions(user: User) -> None:
+    """Blacklist every outstanding refresh token of ``user``."""
+    outstanding = OutstandingToken.objects.filter(user=user).exclude(blacklistedtoken__isnull=False)
+    BlacklistedToken.objects.bulk_create(
+        [BlacklistedToken(token=token) for token in outstanding], ignore_conflicts=True
+    )
+
+
+def _grace_key(raw: str) -> str:
+    return "auth:rotated:" + hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _cache_get(key: str):
+    try:
+        return cache.get(key)
+    except Exception:  # cache outage: no grace window, rotation still works
+        logger.warning("rotation grace cache unavailable", exc_info=True)
+        return None
+
+
+def _cache_set(key: str, value) -> None:
+    try:
+        cache.set(key, value, ROTATION_GRACE_SECONDS)
+    except Exception:
+        logger.warning("rotation grace cache unavailable", exc_info=True)
+
+
+def rotate_refresh(raw: str) -> tuple[User, dict[str, str], bool]:
+    """Exchange a refresh token for a new pair minted from the *current* user.
+
+    Unlike SimpleJWT's refresh (which copies claims from the old token), the
+    new tokens reflect the user's present role and status, and a deactivated
+    or deleted account cannot refresh at all. Raises ``TokenError``.
+    """
+    key = _grace_key(raw)
+    try:
+        old = RefreshToken(raw)
+    except TokenError:
+        cached = _cache_get(key)
+        if cached is None:
+            raise
+        user = User.objects.filter(
+            pk=cached["sub"], is_active=True, deleted_at__isnull=True
+        ).first()
+        if user is None:
+            raise
+        return user, {"access": cached["access"], "refresh": cached["refresh"]}, cached["remember"]
+
+    user = User.objects.filter(pk=old["sub"], is_active=True, deleted_at__isnull=True).first()
+    if user is None:
+        raise TokenError("Account is inactive.")
+    remember = bool(old.get(REMEMBER_CLAIM, False))
+    old.blacklist()
+    new = issue_refresh(user, remember=remember)
+    tokens = {"access": str(new.access_token), "refresh": str(new)}
+    _cache_set(key, {"sub": str(user.pk), "remember": remember, **tokens})
+    return user, tokens, remember
+
+
+class BrowserLoginSerializer(TokenObtainSerializer):
+    """Credentials check for browser clients; tokens are minted by the view."""
+
+    token_class = RefreshToken
+    client = serializers.ChoiceField(choices=sorted(CLIENTS))
+    remember = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs: dict) -> dict:
+        super().validate(attrs)  # authenticates and sets ``self.user``
+        if self.user.deleted_at is not None:
+            raise serializers.ValidationError("No active account found with the given credentials")
+        return attrs
 
 
 class XostingTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -81,7 +174,14 @@ class ChangePasswordSerializer(serializers.Serializer):
 
 
 class LogoutSerializer(serializers.Serializer):
-    refresh = serializers.CharField()
+    #: Optional for browser clients, whose refresh token is read from the cookie.
+    refresh = serializers.CharField(required=False)
+    client = serializers.ChoiceField(choices=sorted(CLIENTS), required=False)
+
+    def validate(self, attrs: dict) -> dict:
+        if not attrs.get("refresh") and not attrs.get("client"):
+            raise serializers.ValidationError({"refresh": "This field is required."})
+        return attrs
 
 
 class UserContactSerializer(serializers.ModelSerializer):

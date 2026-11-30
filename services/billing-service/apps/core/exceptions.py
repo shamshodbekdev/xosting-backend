@@ -20,6 +20,10 @@ def exception_handler(exc: Exception, context: dict[str, Any]) -> Response | Non
     data = response.data
     if isinstance(data, dict) and set(data) == {"detail"}:
         message, details = str(data["detail"]), None
+    elif isinstance(data, dict) and "detail" in data and not isinstance(data["detail"], list):
+        # A message plus structured context, e.g. {"detail": ..., "shortfall": ...}.
+        message = str(data["detail"])
+        details = {key: value for key, value in data.items() if key != "detail"}
     else:
         message, details = "Request validation failed.", data
 

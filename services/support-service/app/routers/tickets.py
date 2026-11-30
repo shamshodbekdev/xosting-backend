@@ -2,7 +2,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from xosting_shared.security import Principal
@@ -73,7 +73,19 @@ async def list_tickets(
         query = query.where(Ticket.user_id == uuid.UUID(principal.user_id))
     if ticket_status:
         query = query.where(Ticket.status == ticket_status)
-    return [TicketOut.model_validate(t) for t in await session.scalars(query)]
+    tickets = list(await session.scalars(query))
+    counts: dict[uuid.UUID, int] = {}
+    if tickets:
+        rows = await session.execute(
+            select(TicketMessage.ticket_id, func.count())
+            .where(TicketMessage.ticket_id.in_([t.id for t in tickets]))
+            .group_by(TicketMessage.ticket_id)
+        )
+        counts = {ticket_id: count for ticket_id, count in rows.all()}
+    return [
+        TicketOut.model_validate(t).model_copy(update={"message_count": counts.get(t.id, 0)})
+        for t in tickets
+    ]
 
 
 @router.get("/{ticket_id}", response_model=TicketDetail)

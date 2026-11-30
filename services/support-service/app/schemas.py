@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .models import Department, Priority, TicketStatus
 
@@ -44,9 +44,15 @@ class TicketOut(BaseModel):
     priority: Priority
     status: TicketStatus
     assignee_id: uuid.UUID | None
+    message_count: int = 0
     created_at: datetime
     updated_at: datetime
 
 
 class TicketDetail(TicketOut):
     messages: list[MessageOut]
+
+    @model_validator(mode="after")
+    def _count_messages(self) -> "TicketDetail":
+        self.message_count = len(self.messages)
+        return self

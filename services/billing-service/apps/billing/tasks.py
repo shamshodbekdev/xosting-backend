@@ -33,3 +33,13 @@ def process_overdue_invoices() -> dict[str, int]:
 )
 def expire_cancelled_subscriptions() -> int:
     return services.expire_cancelled_subscriptions()
+
+
+@shared_task(
+    name="billing.expire_stale_topups",
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    max_retries=5,
+)
+def expire_stale_topups() -> int:
+    return services.expire_stale_topups()

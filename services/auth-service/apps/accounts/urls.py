@@ -1,9 +1,13 @@
 from django.urls import path
+from rest_framework.routers import SimpleRouter
 from rest_framework_simplejwt.views import TokenVerifyView
 
-from . import views
+from . import staff, views
 
 app_name = "accounts"
+
+router = SimpleRouter(trailing_slash=False)
+router.register("users", staff.ManagedUserViewSet, basename="user")
 
 urlpatterns = [
     path("register", views.RegisterView.as_view(), name="register"),
@@ -13,4 +17,4 @@ urlpatterns = [
     path("logout", views.LogoutView.as_view(), name="logout"),
     path("me", views.MeView.as_view(), name="me"),
     path("password/change", views.ChangePasswordView.as_view(), name="password-change"),
-]
+] + router.urls

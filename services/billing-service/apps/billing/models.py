@@ -37,8 +37,17 @@ class Plan(TimestampedModel):
     )
     currency = models.CharField(max_length=3, default="UZS")
     period_months = models.PositiveSmallIntegerField(choices=Period.choices, default=Period.MONTHLY)
+    annual_price = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Total price for 12 months when billed yearly (enables the yearly cycle).",
+    )
     features = models.JSONField(default=dict, blank=True)
     is_active = models.BooleanField(default=True)
+    is_popular = models.BooleanField(default=False, help_text="Highlighted in the catalogue.")
     sort_order = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
@@ -46,6 +55,21 @@ class Plan(TimestampedModel):
 
     def __str__(self) -> str:
         return f"{self.name} ({self.code})"
+
+    @property
+    def billing_periods(self) -> list[int]:
+        """Billing periods (months) a customer can choose for this plan."""
+        periods = [self.period_months]
+        if self.annual_price is not None and self.period_months != 12:
+            periods.append(12)
+        return periods
+
+    def price_for(self, period_months: int) -> Decimal:
+        if period_months == self.period_months:
+            return self.price
+        if period_months == 12 and self.annual_price is not None:
+            return self.annual_price
+        raise ValueError(f"Plan {self.code} cannot be billed every {period_months} month(s).")
 
 
 class Subscription(TimestampedModel):
@@ -60,6 +84,9 @@ class Subscription(TimestampedModel):
     user_id = models.UUIDField(db_index=True)
     plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name="subscriptions")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    period_months = models.PositiveSmallIntegerField(
+        default=1, help_text="Billing period chosen at order time."
+    )
     auto_renew = models.BooleanField(default=True)
     current_period_start = models.DateTimeField(null=True, blank=True)
     current_period_end = models.DateTimeField(null=True, blank=True)
@@ -96,6 +123,7 @@ class Invoice(TimestampedModel):
     class Kind(models.TextChoices):
         NEW = "new", "New subscription"
         RENEWAL = "renewal", "Renewal"
+        TOPUP = "topup", "Balance top-up"
 
     PAYABLE_STATUSES = (Status.OPEN, Status.OVERDUE)
 
@@ -150,6 +178,7 @@ class Payment(models.Model):
         UZUM = "uzum", "Uzum"
         CHECKOUT = "checkout", "CHECKOUT.UZ"
         PAYNET = "paynet", "Paynet"
+        BALANCE = "balance", "Account balance"
 
     class Status(models.TextChoices):
         SUCCEEDED = "succeeded", "Succeeded"
@@ -179,3 +208,150 @@ class Payment(models.Model):
 
     def __str__(self) -> str:
         return f"{self.amount} {self.currency} via {self.provider}"
+
+
+# ----------------------------------------------------------------- wallet ---
+
+
+class Wallet(models.Model):
+    """Prepaid account balance of one customer. Changed only through ``wallet.py``."""
+
+    user_id = models.UUIDField(primary_key=True)
+    balance = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    currency = models.CharField(max_length=3, default="UZS")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(balance__gte=0), name="wallet_balance_non_negative"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id}: {self.balance} {self.currency}"
+
+
+class DepositSequence(models.Model):
+    """Gap-free, per-year deposit numbering (row-locked during allocation)."""
+
+    year = models.PositiveSmallIntegerField(primary_key=True)
+    last_value = models.PositiveIntegerField(default=0)
+
+    def __str__(self) -> str:
+        return f"{self.year}: {self.last_value}"
+
+
+class Deposit(TimestampedModel):
+    """A request to add money to the wallet.
+
+    * ``online``: paid through a payment provider; settled automatically when
+      its top-up invoice is paid.
+    * ``manual``: card / crypto transfer with an uploaded receipt; staff
+      approve or reject it.
+    """
+
+    class Method(models.TextChoices):
+        PAYME = "payme", "Payme"
+        CLICK = "click", "Click"
+        UZUM = "uzum", "Uzum"
+        PAYNET = "paynet", "Paynet"
+        HUMO = "humo", "Humo card"
+        UZCARD = "uzcard", "Uzcard"
+        VISA = "visa", "Visa card"
+        TON = "ton", "TON wallet"
+
+    ONLINE_METHODS = (Method.PAYME, Method.CLICK, Method.UZUM, Method.PAYNET)
+    MANUAL_METHODS = (Method.HUMO, Method.UZCARD, Method.VISA, Method.TON)
+
+    class Channel(models.TextChoices):
+        ONLINE = "online", "Online payment"
+        MANUAL = "manual", "Manual transfer"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    number = models.CharField(max_length=32, unique=True)
+    user_id = models.UUIDField(db_index=True)
+    amount = models.DecimalField(
+        max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))]
+    )
+    currency = models.CharField(max_length=3, default="UZS")
+    method = models.CharField(max_length=16, choices=Method.choices)
+    channel = models.CharField(max_length=16, choices=Channel.choices)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    payer_account = models.CharField(
+        max_length=128, blank=True, help_text="Card number (masked) or wallet the money came from."
+    )
+    comment = models.CharField(max_length=500, blank=True)
+    # Receipts are small images (<= 5 MB). Keeping them in the database keeps the
+    # service stateless: no shared volume across replicas, read-only root FS.
+    receipt = models.BinaryField(null=True, blank=True, editable=False)
+    receipt_name = models.CharField(max_length=255, blank=True)
+    receipt_content_type = models.CharField(max_length=64, blank=True)
+    receipt_size = models.PositiveIntegerField(default=0)
+    invoice = models.OneToOneField(
+        Invoice,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="deposit",
+        help_text="Top-up invoice paid through the payment provider (online deposits).",
+    )
+    reviewed_by = models.UUIDField(null=True, blank=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reject_reason = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["status", "channel", "created_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.number} {self.amount} {self.currency} [{self.status}]"
+
+    @property
+    def has_receipt(self) -> bool:
+        return self.receipt_size > 0
+
+
+class WalletTransaction(models.Model):
+    """Immutable ledger line. The wallet balance equals the sum of its lines."""
+
+    class Kind(models.TextChoices):
+        DEPOSIT = "deposit", "Deposit"
+        PAYMENT = "payment", "Invoice payment"
+        ADJUSTMENT = "adjustment", "Manual adjustment"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user_id = models.UUIDField(db_index=True)
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    amount = models.DecimalField(
+        max_digits=14, decimal_places=2, help_text="Positive for credits, negative for debits."
+    )
+    balance_after = models.DecimalField(max_digits=14, decimal_places=2)
+    currency = models.CharField(max_length=3, default="UZS")
+    description = models.CharField(max_length=255, blank=True)
+    deposit = models.OneToOneField(
+        Deposit, on_delete=models.PROTECT, null=True, blank=True, related_name="ledger_entry"
+    )
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.PROTECT, null=True, blank=True, related_name="ledger_entries"
+    )
+    created_by = models.UUIDField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            # An invoice is paid from the balance at most once.
+            models.UniqueConstraint(
+                fields=["invoice"],
+                condition=Q(kind="payment"),
+                name="uniq_wallet_payment_per_invoice",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.amount} {self.currency}"
