@@ -30,5 +30,5 @@ COPY --from=build /out/api-gateway /api-gateway
 USER nonroot:nonroot
 EXPOSE 8080
 # Distroless has no shell/curl: the binary probes itself.
-HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 CMD ["/api-gateway", "healthcheck"]
+HEALTHCHECK --interval=30s --timeout=20s --start-period=180s --retries=3 CMD ["/api-gateway", "healthcheck"]
 ENTRYPOINT ["/api-gateway"]

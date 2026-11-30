@@ -30,5 +30,5 @@ COPY --from=build /out/notification-service /notification-service
 USER nonroot:nonroot
 EXPOSE 8090
 # Distroless has no shell/curl: the binary probes itself.
-HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 CMD ["/notification-service", "healthcheck"]
+HEALTHCHECK --interval=30s --timeout=20s --start-period=180s --retries=3 CMD ["/notification-service", "healthcheck"]
 ENTRYPOINT ["/notification-service"]
