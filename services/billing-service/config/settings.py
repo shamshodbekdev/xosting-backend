@@ -153,6 +153,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "payments.sync_checkout_transactions",
         "schedule": crontab(minute="*/5"),
     },
+    "expire-card-transfer-deposits": {
+        "task": "billing.expire_card_transfer_deposits",
+        "schedule": crontab(minute="*/5"),
+    },
 }
 
 # --- Billing policy ---------------------------------------------------------------
@@ -168,6 +172,28 @@ WALLET_RECEIPT_MAX_BYTES = env_int("WALLET_RECEIPT_MAX_MB", 5) * 1024 * 1024
 # Online top-ups go through the provider matching the chosen method; when that
 # provider is disabled, this aggregator (CHECKOUT.UZ) is used instead.
 WALLET_FALLBACK_PROVIDER = env("WALLET_FALLBACK_PROVIDER", "checkout")
+
+# --- HUMO auto-confirmation (humo_auto_pay) -----------------------------------------
+# Receiving HUMO cards (full numbers, comma-separated). When set, HUMO deposits
+# without a receipt get a unique amount and are confirmed automatically by the
+# ``run_humo_listener`` process, which reads @HUMOcardbot notifications.
+HUMO_CARDS = ["".join(ch for ch in card if ch.isdigit()) for card in env_list("HUMO_CARDS", [])]
+HUMO_CARD_HOLDER = env("HUMO_CARD_HOLDER", "")
+# How long the customer has to send the exact amount, and how much longer a late
+# notification is still accepted before the deposit is expired.
+HUMO_DEPOSIT_TTL_MINUTES = env_int("HUMO_DEPOSIT_TTL_MINUTES", 30)
+HUMO_MATCH_GRACE_MINUTES = env_int("HUMO_MATCH_GRACE_MINUTES", 30)
+# Upper bound of the so'm added to the requested amount to make it unique per card.
+HUMO_AMOUNT_SUFFIX_MAX = env_int("HUMO_AMOUNT_SUFFIX_MAX", 999)
+# Telegram user-account credentials for the listener (https://my.telegram.org).
+HUMO_TG_API_ID = env_int("HUMO_TG_API_ID", 0)
+HUMO_TG_API_HASH = env("HUMO_TG_API_HASH", "")
+# Telethon StringSession, created once with ``python manage.py humo_login``.
+HUMO_TG_SESSION = env("HUMO_TG_SESSION", "")
+HUMO_BOT_USERNAME = env("HUMO_BOT_USERNAME", "@HUMOcardbot")
+# Recent bot messages re-read on startup, so payments received while the
+# listener was down are still credited (already-seen messages are ignored).
+HUMO_BACKFILL_MESSAGES = env_int("HUMO_BACKFILL_MESSAGES", 100)
 
 # --- Payment providers ------------------------------------------------------------
 # Where providers send the customer after paying (``?invoice=<number>`` is appended).

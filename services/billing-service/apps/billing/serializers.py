@@ -291,6 +291,8 @@ class DepositSerializer(serializers.ModelSerializer):
             "has_receipt",
             "receipt_content_type",
             "invoice",
+            "destination",
+            "expires_at",
             "reviewed_by",
             "reviewed_at",
             "reject_reason",
@@ -299,8 +301,22 @@ class DepositSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+def is_card_transfer(attrs: dict) -> bool:
+    """A HUMO deposit without a receipt is confirmed automatically, when configured."""
+    return (
+        attrs["method"] == Deposit.Method.HUMO
+        and attrs.get("receipt") is None
+        and bool(settings.HUMO_CARDS)
+    )
+
+
 class DepositCreateSerializer(serializers.Serializer):
-    """Online methods need only an amount; manual transfers need a receipt image."""
+    """Online methods need only an amount; manual transfers need a receipt image.
+
+    HUMO deposits without a receipt are auto-confirmed card transfers when
+    ``HUMO_CARDS`` is configured: the response then carries the exact amount and
+    card to pay to.
+    """
 
     amount = serializers.DecimalField(max_digits=14, decimal_places=2)
     method = serializers.ChoiceField(choices=Deposit.Method.choices)
@@ -309,7 +325,7 @@ class DepositCreateSerializer(serializers.Serializer):
     comment = serializers.CharField(max_length=500, required=False, default="", allow_blank=True)
 
     def validate(self, attrs: dict) -> dict:
-        if attrs["method"] in Deposit.MANUAL_METHODS:
+        if attrs["method"] in Deposit.MANUAL_METHODS and not is_card_transfer(attrs):
             receipt = attrs.get("receipt")
             if receipt is None:
                 raise serializers.ValidationError({"receipt": "A payment receipt is required."})
@@ -331,6 +347,17 @@ class CheckoutSessionSerializer(serializers.Serializer):
     payment_url = serializers.URLField(allow_null=True)
 
 
+class CardTransferInstructionsSerializer(serializers.Serializer):
+    """What the customer must send for an auto-confirmed card transfer."""
+
+    card_number = serializers.CharField()
+    card_holder = serializers.CharField(allow_blank=True)
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+    currency = serializers.CharField()
+    expires_at = serializers.DateTimeField()
+
+
 class DepositCreatedSerializer(serializers.Serializer):
     deposit = DepositSerializer()
     checkout = CheckoutSessionSerializer(allow_null=True)
+    transfer = CardTransferInstructionsSerializer(allow_null=True)

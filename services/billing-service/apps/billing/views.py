@@ -31,6 +31,7 @@ from .serializers import (
     SubscriptionSerializer,
     WalletSerializer,
     WalletTransactionSerializer,
+    is_card_transfer,
 )
 
 logger = logging.getLogger(__name__)
@@ -309,8 +310,18 @@ class DepositViewSet(
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         user_id = str(request.user.id)
+        checkout = transfer = None
         try:
-            if data["method"] in Deposit.MANUAL_METHODS:
+            if is_card_transfer(data):
+                deposit = wallet.create_card_transfer_deposit(user_id, amount=data["amount"])
+                transfer = {
+                    "card_number": deposit.destination,
+                    "card_holder": settings.HUMO_CARD_HOLDER,
+                    "amount": deposit.amount,
+                    "currency": deposit.currency,
+                    "expires_at": deposit.expires_at,
+                }
+            elif data["method"] in Deposit.MANUAL_METHODS:
                 receipt = data["receipt"]
                 deposit = wallet.create_manual_deposit(
                     user_id,
@@ -322,7 +333,6 @@ class DepositViewSet(
                     payer_account=data["payer_account"],
                     comment=data["comment"],
                 )
-                checkout = None
             else:
                 # Committed first: no database locks are held during the provider call.
                 deposit = wallet.create_online_deposit(
@@ -353,7 +363,9 @@ class DepositViewSet(
 
         deposit = Deposit.objects.defer("receipt").get(pk=deposit.pk)
         return Response(
-            {"deposit": DepositSerializer(deposit).data, "checkout": checkout},
+            DepositCreatedSerializer(
+                {"deposit": deposit, "checkout": checkout, "transfer": transfer}
+            ).data,
             status=status.HTTP_201_CREATED,
         )
 

@@ -2,7 +2,7 @@
 
 from celery import shared_task
 
-from . import services
+from . import services, wallet
 
 
 @shared_task(
@@ -43,3 +43,13 @@ def expire_cancelled_subscriptions() -> int:
 )
 def expire_stale_topups() -> int:
     return services.expire_stale_topups()
+
+
+@shared_task(
+    name="billing.expire_card_transfer_deposits",
+    autoretry_for=(Exception,),
+    retry_backoff=True,
+    max_retries=5,
+)
+def expire_card_transfer_deposits() -> int:
+    return wallet.expire_card_transfer_deposits()

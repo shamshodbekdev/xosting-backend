@@ -114,6 +114,26 @@ services:
       WALLET_MAX_DEPOSIT: ${WALLET_MAX_DEPOSIT:-50000000}
       WALLET_RECEIPT_MAX_MB: ${WALLET_RECEIPT_MAX_MB:-5}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      HUMO_CARDS: ${HUMO_CARDS:-}
+      HUMO_CARD_HOLDER: ${HUMO_CARD_HOLDER:-}
+      HUMO_DEPOSIT_TTL_MINUTES: ${HUMO_DEPOSIT_TTL_MINUTES:-30}
+      HUMO_MATCH_GRACE_MINUTES: ${HUMO_MATCH_GRACE_MINUTES:-30}
+
+  # Auto-confirms HUMO deposits from @HUMOcardbot notifications (opt-in):
+  #   docker compose --profile humo up -d
+  # Telegram credentials are passed to this container only.
+  billing-humo-listener:
+    <<: *billing
+    profiles: [humo]
+    command: ["python", "manage.py", "run_humo_listener"]
+    environment:
+      <<: *billing-env
+      HUMO_TG_API_ID: ${HUMO_TG_API_ID:-}
+      HUMO_TG_API_HASH: ${HUMO_TG_API_HASH:-}
+      HUMO_TG_SESSION: ${HUMO_TG_SESSION:-}
+      HUMO_BOT_USERNAME: ${HUMO_BOT_USERNAME:-@HUMOcardbot}
+      HUMO_BACKFILL_MESSAGES: ${HUMO_BACKFILL_MESSAGES:-100}
+    healthcheck: { disable: true }
 
   billing-worker:
     <<: *billing

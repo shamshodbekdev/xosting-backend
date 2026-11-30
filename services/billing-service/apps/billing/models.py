@@ -266,6 +266,7 @@ class Deposit(TimestampedModel):
     class Channel(models.TextChoices):
         ONLINE = "online", "Online payment"
         MANUAL = "manual", "Manual transfer"
+        AUTO = "auto", "Card transfer (auto-confirmed)"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
@@ -300,6 +301,12 @@ class Deposit(TimestampedModel):
         related_name="deposit",
         help_text="Top-up invoice paid through the payment provider (online deposits).",
     )
+    # Auto-confirmed card transfers: the card the customer pays to and the moment
+    # the exact-amount offer runs out.
+    destination = models.CharField(
+        max_length=32, blank=True, help_text="Receiving card number (auto-confirmed transfers)."
+    )
+    expires_at = models.DateTimeField(null=True, blank=True)
     reviewed_by = models.UUIDField(null=True, blank=True)
     reviewed_at = models.DateTimeField(null=True, blank=True)
     reject_reason = models.CharField(max_length=500, blank=True)
@@ -307,6 +314,15 @@ class Deposit(TimestampedModel):
     class Meta:
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["status", "channel", "created_at"])]
+        constraints = [
+            # The amount is what identifies an incoming transfer, so it must be
+            # unique among the pending auto-confirmed deposits on one card.
+            models.UniqueConstraint(
+                fields=["destination", "amount"],
+                condition=Q(channel="auto", status="pending"),
+                name="uniq_pending_auto_deposit_amount",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.number} {self.amount} {self.currency} [{self.status}]"
@@ -355,3 +371,47 @@ class WalletTransaction(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind} {self.amount} {self.currency}"
+
+
+class CardTransfer(models.Model):
+    """An incoming card transfer reported by the bank's notification bot.
+
+    Every credit notification is stored exactly once (keyed by the bot message),
+    which makes processing idempotent and leaves an audit trail of transfers that
+    could not be matched to a deposit.
+    """
+
+    class Source(models.TextChoices):
+        HUMO = "humo", "HUMO (@HUMOcardbot)"
+
+    class Status(models.TextChoices):
+        MATCHED = "matched", "Matched to a deposit"
+        UNMATCHED = "unmatched", "No matching deposit"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.CharField(max_length=16, choices=Source.choices)
+    message_id = models.BigIntegerField()
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    currency = models.CharField(max_length=3)
+    card_last4 = models.CharField(max_length=4)
+    performed_at = models.DateTimeField(
+        null=True, blank=True, help_text="Time printed in the notification."
+    )
+    received_at = models.DateTimeField(help_text="When the notification reached us.")
+    status = models.CharField(max_length=16, choices=Status.choices)
+    deposit = models.OneToOneField(
+        Deposit, on_delete=models.PROTECT, null=True, blank=True, related_name="card_transfer"
+    )
+    raw_text = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-received_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "message_id"], name="uniq_card_transfer_message"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.source} *{self.card_last4} {self.amount} {self.currency} [{self.status}]"

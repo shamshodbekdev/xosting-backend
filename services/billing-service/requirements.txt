@@ -16,3 +16,5 @@ pyjwt==2.15.1
 opentelemetry-sdk==1.45.2
 opentelemetry-exporter-otlp-proto-http==1.45.2
 opentelemetry-instrumentation-django==0.66b2
+telethon==1.45.0
+humo_auto_pay @ https://github.com/shamshodbekdev/humo_auto_pay/archive/2f39b3f135f3e5505d8e4fbfe2d27d1c4d8002ce.tar.gz

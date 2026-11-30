@@ -8,17 +8,19 @@ adds up to ``Wallet.balance``. Lock order is wallet -> invoice everywhere.
 from __future__ import annotations
 
 import logging
+import secrets
 from datetime import datetime, timedelta
 from decimal import Decimal
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.core.events import publish_event
 
 from . import services
 from .models import (
+    CardTransfer,
     Deposit,
     DepositSequence,
     Invoice,
@@ -239,8 +241,10 @@ def settle_topup(invoice: Invoice, *, now: datetime) -> None:
 
 
 def _pending_manual(deposit_id: str) -> Deposit:
+    """A pending deposit staff may review: manual ones, and auto-confirmed card
+    transfers whose notification never matched (e.g. a wrong amount was sent)."""
     deposit = Deposit.objects.select_for_update().get(pk=deposit_id)
-    if deposit.channel != Deposit.Channel.MANUAL:
+    if deposit.channel == Deposit.Channel.ONLINE:
         raise services.BillingError("Online deposits are settled by the payment provider.")
     if deposit.status != Deposit.Status.PENDING:
         raise services.BillingError(f"Deposit is already {deposit.status}.")
@@ -291,6 +295,168 @@ def reject_deposit(deposit_id: str, *, reviewer_id: str, reason: str = "") -> De
         "deposit rejected", extra={"deposit_id": str(deposit.id), "reviewer_id": reviewer_id}
     )
     return deposit
+
+
+# ------------------------------------------------ auto-confirmed card transfers ---
+#
+# The customer is asked to send a unique amount (requested amount + 1..N so'm) to
+# one of our HUMO cards. The bank bot's notification carries only the amount and
+# the last four card digits, so (card, amount) identifies the deposit.
+
+# Notification timestamps have minute precision and clocks drift a little.
+CLOCK_SKEW = timedelta(minutes=2)
+_ALLOCATION_ATTEMPTS = 5
+
+
+def card_transfers_enabled() -> bool:
+    return bool(settings.HUMO_CARDS)
+
+
+@transaction.atomic
+def create_card_transfer_deposit(user_id: str, *, amount: Decimal) -> Deposit:
+    """Create a pending HUMO deposit with a unique amount on one of our cards."""
+    if not card_transfers_enabled():
+        raise services.BillingError("Automatic HUMO confirmation is not configured.")
+    _check_amount(amount)
+    destination = secrets.choice(settings.HUMO_CARDS)
+    suffix_max = settings.HUMO_AMOUNT_SUFFIX_MAX
+    taken = set(
+        Deposit.objects.filter(
+            channel=Deposit.Channel.AUTO,
+            status=Deposit.Status.PENDING,
+            destination=destination,
+            amount__gt=amount,
+            amount__lte=amount + suffix_max,
+        ).values_list("amount", flat=True)
+    )
+    free = [amount + s for s in range(1, suffix_max + 1) if amount + s not in taken]
+    if not free:
+        raise services.BillingError(
+            "Too many transfers of this amount are pending; please choose another amount."
+        )
+
+    now = timezone.now()
+    for _ in range(_ALLOCATION_ATTEMPTS):
+        unique_amount = free.pop(secrets.randbelow(len(free)))
+        try:
+            with transaction.atomic():  # savepoint: a lost race only retries this insert
+                deposit = Deposit.objects.create(
+                    number=_next_deposit_number(now),
+                    user_id=user_id,
+                    amount=unique_amount,
+                    currency=settings.BILLING_CURRENCY,
+                    method=Deposit.Method.HUMO,
+                    channel=Deposit.Channel.AUTO,
+                    destination=destination,
+                    expires_at=now + timedelta(minutes=settings.HUMO_DEPOSIT_TTL_MINUTES),
+                )
+        except IntegrityError:
+            if not free:
+                break
+            continue
+        publish_event("deposit.created", user_id=user_id, payload=_deposit_payload(deposit))
+        logger.info("card transfer deposit created", extra={"deposit_id": str(deposit.id)})
+        return deposit
+    raise services.BillingError("Could not reserve a unique amount; please try again.")
+
+
+@transaction.atomic
+def record_card_transfer(
+    *,
+    source: str,
+    message_id: int,
+    amount: Decimal,
+    currency: str,
+    card_last4: str,
+    received_at: datetime,
+    performed_at: datetime | None = None,
+    raw_text: str = "",
+) -> CardTransfer:
+    """Store an incoming transfer once and credit the deposit it pays, if any.
+
+    Idempotent per bot message: a notification seen before is returned as is.
+    A deposit only matches a transfer that arrived after it was created.
+    """
+    existing = CardTransfer.objects.filter(source=source, message_id=message_id).first()
+    if existing is not None:
+        return existing
+
+    candidate = (
+        Deposit.objects.filter(
+            channel=Deposit.Channel.AUTO,
+            status=Deposit.Status.PENDING,
+            currency=currency,
+            amount=amount,
+            destination__endswith=card_last4,
+            created_at__lte=received_at + CLOCK_SKEW,
+        )
+        .order_by("created_at")
+        .only("id", "user_id")
+        .first()
+    )
+    deposit = None
+    if candidate is not None:
+        wallet = _locked_wallet(str(candidate.user_id))  # wallet first: same order as approvals
+        deposit = Deposit.objects.select_for_update().get(pk=candidate.pk)
+        if deposit.status != Deposit.Status.PENDING:  # settled concurrently
+            deposit = None
+
+    transfer = CardTransfer.objects.create(
+        source=source,
+        message_id=message_id,
+        amount=amount,
+        currency=currency,
+        card_last4=card_last4,
+        performed_at=performed_at,
+        received_at=received_at,
+        status=CardTransfer.Status.MATCHED if deposit else CardTransfer.Status.UNMATCHED,
+        deposit=deposit,
+        raw_text=raw_text,
+    )
+    if deposit is None:
+        logger.warning(
+            "card transfer did not match a deposit",
+            extra={"transfer_id": str(transfer.id), "amount": str(amount), "card": card_last4},
+        )
+        return transfer
+
+    now = timezone.now()
+    _post(
+        wallet,
+        kind=WalletTransaction.Kind.DEPOSIT,
+        amount=deposit.amount,
+        description=f"Deposit {deposit.number} ({deposit.get_method_display()})",
+        deposit=deposit,
+    )
+    deposit.status = Deposit.Status.APPROVED
+    deposit.payer_account = f"*{card_last4}"[:128]
+    deposit.reviewed_at = now
+    deposit.save(update_fields=["status", "payer_account", "reviewed_at", "updated_at"])
+    publish_event(
+        "deposit.approved", user_id=str(deposit.user_id), payload=_deposit_payload(deposit)
+    )
+    logger.info(
+        "card transfer confirmed deposit",
+        extra={"deposit_id": str(deposit.id), "transfer_id": str(transfer.id)},
+    )
+    return transfer
+
+
+def expire_card_transfer_deposits(now: datetime | None = None) -> int:
+    """Close auto-confirmed deposits whose transfer never arrived (after a grace period)."""
+    now = now or timezone.now()
+    cutoff = now - timedelta(minutes=settings.HUMO_MATCH_GRACE_MINUTES)
+    expired = Deposit.objects.filter(
+        channel=Deposit.Channel.AUTO, status=Deposit.Status.PENDING, expires_at__lt=cutoff
+    ).update(
+        status=Deposit.Status.REJECTED,
+        reject_reason="The transfer was not received in time.",
+        reviewed_at=now,
+        updated_at=now,
+    )
+    if expired:
+        logger.info("card transfer deposits expired", extra={"count": expired})
+    return expired
 
 
 # ---------------------------------------------------------------- payments ---
