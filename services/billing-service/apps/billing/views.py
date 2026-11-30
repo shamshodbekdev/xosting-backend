@@ -20,6 +20,7 @@ from .serializers import (
     BILLING_CYCLES,
     DepositCreatedSerializer,
     DepositCreateSerializer,
+    DepositOptionsSerializer,
     DepositRejectSerializer,
     DepositSerializer,
     InvoiceSerializer,
@@ -370,6 +371,18 @@ class DepositViewSet(
         )
 
     @extend_schema(responses={(200, "image/*"): OpenApiResponse(description="Receipt image")})
+    @extend_schema(responses=DepositOptionsSerializer)
+    @action(detail=False, methods=["get"])
+    def options(self, request) -> Response:
+        """Deposit limits and whether HUMO transfers are confirmed automatically."""
+        data = {
+            "currency": settings.BILLING_CURRENCY,
+            "min_amount": settings.WALLET_MIN_DEPOSIT,
+            "max_amount": settings.WALLET_MAX_DEPOSIT,
+            "humo_auto_confirm": wallet.card_transfers_enabled(),
+        }
+        return Response(DepositOptionsSerializer(data).data)
+
     @action(detail=True, methods=["get"])
     def receipt(self, request, pk=None) -> HttpResponse:
         deposit = self.get_object()

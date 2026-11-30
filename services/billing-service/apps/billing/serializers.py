@@ -2,6 +2,7 @@ from django.conf import settings
 from django.utils.text import slugify
 from rest_framework import serializers
 
+from . import wallet
 from .models import (
     Deposit,
     Invoice,
@@ -306,7 +307,7 @@ def is_card_transfer(attrs: dict) -> bool:
     return (
         attrs["method"] == Deposit.Method.HUMO
         and attrs.get("receipt") is None
-        and bool(settings.HUMO_CARDS)
+        and wallet.card_transfers_enabled()
     )
 
 
@@ -314,7 +315,7 @@ class DepositCreateSerializer(serializers.Serializer):
     """Online methods need only an amount; manual transfers need a receipt image.
 
     HUMO deposits without a receipt are auto-confirmed card transfers when
-    ``HUMO_CARDS`` is configured: the response then carries the exact amount and
+    HUMO Auto Pay is configured and enabled: the response then carries the exact amount and
     card to pay to.
     """
 
@@ -335,6 +336,13 @@ class DepositCreateSerializer(serializers.Serializer):
                     {"receipt": f"The receipt must not exceed {limit_mb} MB."}
                 )
         return attrs
+
+
+class DepositOptionsSerializer(serializers.Serializer):
+    currency = serializers.CharField()
+    min_amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+    max_amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+    humo_auto_confirm = serializers.BooleanField()
 
 
 class DepositRejectSerializer(serializers.Serializer):

@@ -415,3 +415,39 @@ class CardTransfer(models.Model):
 
     def __str__(self) -> str:
         return f"{self.source} *{self.card_last4} {self.amount} {self.currency} [{self.status}]"
+
+
+class HumoAutoPaySettings(models.Model):
+    """Admin switch for HUMO auto-confirmation (a single row, ``pk=1``).
+
+    Auto-confirmation also needs ``HUMO_CARDS`` (and, for the listener, Telegram
+    credentials) in the environment. Switching it off stops new auto-confirmed
+    deposits: customers are asked for a receipt instead. Deposits already
+    waiting for a transfer are still credited when their transfer arrives,
+    because the customer may already have sent the money.
+    """
+
+    SINGLETON_ID = 1
+
+    is_enabled = models.BooleanField(
+        default=True,
+        verbose_name="HUMO Auto Pay enabled",
+        help_text="Offer HUMO transfers with automatic confirmation via @HUMOcardbot.",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "HUMO Auto Pay settings"
+        verbose_name_plural = "HUMO Auto Pay settings"
+
+    def __str__(self) -> str:
+        return "HUMO Auto Pay"
+
+    def save(self, *args, **kwargs) -> None:
+        self.pk = self.SINGLETON_ID
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls) -> "HumoAutoPaySettings":
+        obj, _ = cls.objects.get_or_create(pk=cls.SINGLETON_ID)
+        return obj

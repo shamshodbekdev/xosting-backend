@@ -10,7 +10,7 @@ from django.utils import timezone
 from humo_auto_pay import parse_message
 
 from apps.billing import humo, services, wallet
-from apps.billing.models import CardTransfer, Deposit, WalletTransaction
+from apps.billing.models import CardTransfer, Deposit, HumoAutoPaySettings, WalletTransaction
 
 from .conftest import event_types
 
@@ -169,6 +169,79 @@ def test_unpaid_deposits_expire_only_after_the_grace_period(customer_id):
     deposit.refresh_from_db()
     assert deposit.status == Deposit.Status.REJECTED
     assert deposit.reject_reason == "The transfer was not received in time."
+
+
+# ------------------------------------------------------ admin switch ---
+
+OPTIONS = f"{DEPOSITS}/options"
+
+
+def _switch(enabled: bool) -> None:
+    settings_row = HumoAutoPaySettings.load()
+    settings_row.is_enabled = enabled
+    settings_row.save()
+
+
+def test_deposit_options_report_auto_confirmation(customer_client):
+    body = customer_client.get(OPTIONS).json()
+
+    assert body == {
+        "currency": "UZS",
+        "min_amount": "1000.00",
+        "max_amount": "50000000.00",
+        "humo_auto_confirm": True,
+    }
+
+
+def test_switching_humo_auto_pay_off_falls_back_to_receipts(customer_client, customer_id):
+    _switch(False)
+
+    assert customer_client.get(OPTIONS).json()["humo_auto_confirm"] is False
+    response = _start(customer_client)
+    assert response.status_code == 400
+    assert "receipt" in response.json()["error"]["details"]
+    with pytest.raises(services.BillingError):
+        wallet.create_card_transfer_deposit(customer_id, amount=Decimal("100000"))
+
+
+def test_auto_confirmation_needs_cards_even_when_switched_on(customer_client, humo_settings):
+    humo_settings.HUMO_CARDS = []
+
+    assert HumoAutoPaySettings.load().is_enabled is True
+    assert customer_client.get(OPTIONS).json()["humo_auto_confirm"] is False
+
+
+def test_pending_deposit_is_still_credited_after_switching_off(customer_client):
+    deposit = _start(customer_client).json()["deposit"]
+    _switch(False)
+
+    transfer = _transfer(deposit["amount"])
+
+    assert transfer.status == CardTransfer.Status.MATCHED
+    assert customer_client.get(WALLET).json()["balance"] == deposit["amount"]
+
+
+def test_settings_row_is_a_singleton():
+    first = HumoAutoPaySettings.load()
+    HumoAutoPaySettings(is_enabled=False).save()
+
+    assert HumoAutoPaySettings.objects.count() == 1
+    first.refresh_from_db()
+    assert first.is_enabled is False
+
+
+def test_admin_can_toggle_humo_auto_pay(admin_client):
+    changelist = admin_client.get("/api/v1/billing/admin/billing/humoautopaysettings/")
+    assert changelist.status_code == 302
+    change_url = changelist["Location"]
+
+    page = admin_client.get(change_url)
+    assert page.status_code == 200
+    assert b"9860 **** **** 1234" in page.content
+
+    response = admin_client.post(change_url, {"is_enabled": ""})
+    assert response.status_code == 302
+    assert HumoAutoPaySettings.load().is_enabled is False
 
 
 # ------------------------------------------------------------ listener ---

@@ -23,6 +23,7 @@ from .models import (
     CardTransfer,
     Deposit,
     DepositSequence,
+    HumoAutoPaySettings,
     Invoice,
     InvoiceLine,
     Payment,
@@ -308,8 +309,14 @@ CLOCK_SKEW = timedelta(minutes=2)
 _ALLOCATION_ATTEMPTS = 5
 
 
-def card_transfers_enabled() -> bool:
+def card_transfers_configured() -> bool:
+    """Receiving cards are set in the environment (``HUMO_CARDS``)."""
     return bool(settings.HUMO_CARDS)
+
+
+def card_transfers_enabled() -> bool:
+    """New HUMO deposits are auto-confirmed: configured and switched on in the admin."""
+    return card_transfers_configured() and HumoAutoPaySettings.load().is_enabled
 
 
 @transaction.atomic
