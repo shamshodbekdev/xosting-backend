@@ -14,6 +14,9 @@ max_requests_jitter = 200
 accesslog = None  # access logs are emitted by RequestContextMiddleware as JSON
 errorlog = "-"
 forwarded_allow_ips = "*"
+# The runtime image is read-only for the app user, so gunicorn's control socket
+# (default: ./.gunicorn/gunicorn.ctl) cannot be created; nothing uses it.
+control_socket_disable = True
 
 
 def child_exit(server, worker):  # noqa: ARG001 - gunicorn hook signature
