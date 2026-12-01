@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Operations entry point for the xosting.net single-host deployment.
+#   deploy/xostingctl <command> [args]
+set -Eeuo pipefail
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_DIR"
+C=(docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.prod.yml --env-file .env)
+
+usage() {
+  cat <<USAGE
+Usage: deploy/xostingctl <command>
+  up                 build images and start/refresh the whole stack, then migrate
+  start | stop       start or stop containers without rebuilding (used by xosting.service)
+  build-frontends    rebuild and restart the four Next.js apps (after NEXT_PUBLIC_* changes)
+  migrate            run Django + Alembic migrations and seed the plan catalogue
+  ps | logs [svc]    status / follow logs
+  superuser          create a platform admin (Django createsuperuser, role=admin)
+  backup             run a backup now (same as the nightly timer)
+  nginx              install deploy/nginx into /etc/nginx and reload
+  compose ...        any docker compose command with the production files
+USAGE
+}
+
+migrate() {
+  "${C[@]}" exec -T auth-service python manage.py migrate --noinput
+  "${C[@]}" exec -T billing-service python manage.py migrate --noinput
+  "${C[@]}" exec -T billing-service python manage.py seed_plans
+  for s in hosting-service domain-service support-service; do
+    "${C[@]}" exec -T "$s" alembic upgrade head
+  done
+}
+
+case "${1:-}" in
+  up)              "${C[@]}" up -d --build --remove-orphans --wait; migrate ;;
+  start)           "${C[@]}" up -d --no-build --remove-orphans ;;
+  stop)            "${C[@]}" stop ;;
+  build-frontends) "${C[@]}" up -d --build --wait landing auth-web admin-web my-web ;;
+  migrate)         migrate ;;
+  ps)              "${C[@]}" ps ;;
+  logs)            shift; "${C[@]}" logs -f --tail=200 "$@" ;;
+  superuser)       "${C[@]}" exec auth-service python manage.py createsuperuser ;;
+  backup)          exec deploy/backup/xosting-backup.sh ;;
+  nginx)
+    install -d /etc/nginx/snippets
+    install -m 644 deploy/nginx/snippets/*.conf /etc/nginx/snippets/
+    install -m 644 deploy/nginx/xosting.conf deploy/nginx/xosting-api.conf.inc /etc/nginx/conf.d/
+    nginx -t && systemctl reload nginx ;;
+  compose)         shift; "${C[@]}" "$@" ;;
+  *)               usage; [ -z "${1:-}" ] || exit 2 ;;
+esac

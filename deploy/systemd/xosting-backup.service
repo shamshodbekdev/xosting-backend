@@ -1,0 +1,11 @@
+[Unit]
+Description=xosting.net nightly backup (PostgreSQL, Redis, PowerDNS, config)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=BACKUP_ROOT=/var/backups/xosting RETENTION_DAYS=14
+ExecStart=/var/www/xosting-backend/deploy/backup/xosting-backup.sh
+Nice=10
+IOSchedulingClass=idle

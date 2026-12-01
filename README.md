@@ -27,6 +27,7 @@ management, real-time support chat, and email/Telegram notifications.
 - [Run locally (Docker Compose)](#run-locally-docker-compose)
 - [API tour](#api-tour)
 - [Testing](#testing)
+- [Deploy to a single host (production)](#deploy-to-a-single-host-production)
 - [Deploy to Kubernetes](#deploy-to-kubernetes)
 - [Configuration](#configuration)
 - [Observability](#observability)
@@ -429,6 +430,14 @@ docker run --rm --network xosting_backend -e DATABASE_URL=postgres://postgres:<P
 | support | conversation status machine, privacy, customer permissions, WebSocket auth close codes, cross-channel fan-out through Pub/Sub |
 | notification | consumer ack/retry/dead-letter (miniredis), per-channel de-duplication, staff routing, templates, SMTP MIME encoding, Telegram errors do not leak the token |
 | gateway | routing table, identity header injection and anti-spoofing, auth policy (missing/garbage/expired/refresh tokens), 404 for `/internal`, rate limiting and fail-open, CORS, WebSocket tunnelling, trusted-proxy IP resolution |
+
+## Deploy to a single host (production)
+
+xosting.net runs on one AlmaLinux 9 server with Docker Compose (base file plus
+`infrastructure/docker-compose.prod.yml`), host nginx with Let's Encrypt, and PowerDNS for
+ns1-ns4.xosting.net. [`deploy/README.md`](deploy/README.md) is the operations guide: layout,
+`deploy/xostingctl`, TLS, nameservers and the domain-service -> PowerDNS sync, security
+settings, backups and restore.
 
 ## Deploy to Kubernetes
 

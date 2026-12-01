@@ -1,0 +1,128 @@
+# Production overlay for a single-host deployment (xosting.net, AlmaLinux 9).
+#
+#   docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.prod.yml \
+#     --env-file .env up -d --build
+#   (or: deploy/xostingctl up)
+#
+# Adds to the base stack:
+#   * the four Next.js front-ends (cloned next to this repository in /var/www)
+#   * PowerDNS authoritative (ns1-ns4.xosting.net) and the domain-service -> PowerDNS sync
+#   * a fixed bridge subnet, so the gateway can trust X-Forwarded-For from the host's nginx
+#
+# Every HTTP port binds to 127.0.0.1; host nginx terminates TLS (deploy/nginx). Only DNS
+# (53/tcp+udp) is published on the public address.
+# Relative paths resolve against infrastructure/ (the first compose file's directory).
+
+x-frontend: &frontend
+  restart: unless-stopped
+  networks: [backend]
+  read_only: true
+  # Read-only root: Next.js needs a writable image cache and an exec-capable SWC addon cache.
+  tmpfs:
+    - /tmp
+    - /app/.next/cache:uid=1000,gid=1000
+    - /home/node/.cache:exec,uid=1000,gid=1000,mode=0700
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-frontend-args: &frontend-args
+  NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.xosting.net}
+  NEXT_PUBLIC_AUTH_URL: ${NEXT_PUBLIC_AUTH_URL:-https://auth.xosting.net}
+  NEXT_PUBLIC_DASHBOARD_URL: ${NEXT_PUBLIC_DASHBOARD_URL:-https://my.xosting.net}
+  NEXT_PUBLIC_REDIRECT_ORIGINS: ${NEXT_PUBLIC_REDIRECT_ORIGINS:-https://www.xosting.net}
+  NEXT_PUBLIC_PANEL_URL: ${NEXT_PUBLIC_PANEL_URL:-}
+  NEXT_PUBLIC_MANUAL_CARDS: ${NEXT_PUBLIC_MANUAL_CARDS:-}
+  NEXT_PUBLIC_TON_WALLET: ${NEXT_PUBLIC_TON_WALLET:-}
+  NEXT_PUBLIC_HUMO_AUTO_CONFIRM: ${NEXT_PUBLIC_HUMO_AUTO_CONFIRM:-}
+  NEXT_PUBLIC_COMPANY_NAME: ${NEXT_PUBLIC_COMPANY_NAME:-}
+  NEXT_PUBLIC_COMPANY_EMAIL: ${NEXT_PUBLIC_COMPANY_EMAIL:-}
+  NEXT_PUBLIC_COMPANY_ADDRESS: ${NEXT_PUBLIC_COMPANY_ADDRESS:-}
+
+services:
+  domain-service:
+    environment:
+      DEFAULT_NAMESERVERS: ${DEFAULT_NAMESERVERS:-["ns1.xosting.net","ns2.xosting.net"]}
+
+  # ------------------------------------------------------------- DNS (ns1-ns4)
+  pdns:
+    image: powerdns/pdns-auth-50:5.0.1
+    restart: unless-stopped
+    environment:
+      PDNS_AUTH_API_KEY: ${PDNS_API_KEY:?set PDNS_API_KEY in .env}
+    volumes:
+      - pdns-data:/var/lib/powerdns
+      - ../deploy/pdns/10-xosting.conf:/etc/powerdns/pdns.d/10-xosting.conf:ro
+    ports:
+      - "${PDNS_PUBLIC_IP:?set PDNS_PUBLIC_IP in .env}:53:53/udp"
+      - "${PDNS_PUBLIC_IP}:53:53/tcp"
+      # HTTP API for operators, loopback only (the sync worker uses the internal network)
+      - "127.0.0.1:8081:8081"
+    healthcheck:
+      test: ["CMD", "pdns_control", "rping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt: ["no-new-privileges:true"]
+    networks: [backend]
+
+  pdns-sync:
+    image: ${REGISTRY:-ghcr.io/shamshodbekdev}/xosting-domain-service:${TAG:-latest}
+    restart: unless-stopped
+    command: ["python", "-m", "app.pdns_sync"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      pdns: { condition: service_healthy }
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+asyncpg://domain_user:${DOMAIN_DB_PASSWORD}@postgres:5432/domain_db
+      DB_POOL_SIZE: "2"
+      JWT_SECRET: ${JWT_SECRET:?}
+      DEFAULT_NAMESERVERS: ${DEFAULT_NAMESERVERS:-["ns1.xosting.net","ns2.xosting.net"]}
+      PDNS_API_URL: http://pdns:8081
+      PDNS_API_KEY: ${PDNS_API_KEY:?}
+      PDNS_SYNC_INTERVAL_SECONDS: ${PDNS_SYNC_INTERVAL_SECONDS:-30}
+    healthcheck: { disable: true }
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [backend]
+
+  # -------------------------------------------------------------- front-ends
+  landing:
+    <<: *frontend
+    build: { context: ../../xosting-v2, args: *frontend-args }
+    image: xosting-landing:${TAG:-latest}
+    environment: { PORT: "3000" }
+    ports: ["127.0.0.1:3000:3000"]
+
+  auth-web:
+    <<: *frontend
+    build: { context: ../../auth-xosting, args: *frontend-args }
+    image: xosting-auth-web:${TAG:-latest}
+    environment: { PORT: "3002" }
+    ports: ["127.0.0.1:3002:3002"]
+
+  admin-web:
+    <<: *frontend
+    build: { context: ../../admin-xosting, args: *frontend-args }
+    image: xosting-admin-web:${TAG:-latest}
+    environment: { PORT: "3003" }
+    ports: ["127.0.0.1:3003:3003"]
+
+  my-web:
+    <<: *frontend
+    build: { context: ../../my-xosting, args: *frontend-args }
+    image: xosting-my-web:${TAG:-latest}
+    environment: { PORT: "3004" }
+    ports: ["127.0.0.1:3004:3004"]
+
+networks:
+  backend:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          gateway: 172.30.0.1
+
+volumes:
+  pdns-data:

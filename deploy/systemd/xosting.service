@@ -1,0 +1,16 @@
+[Unit]
+Description=xosting.net Docker Compose stack
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/var/www/xosting-backend
+ExecStart=/var/www/xosting-backend/deploy/xostingctl start
+ExecStop=/var/www/xosting-backend/deploy/xostingctl stop
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target
