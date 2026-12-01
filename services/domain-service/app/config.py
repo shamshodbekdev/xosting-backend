@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     availability_cache_seconds: int = 300
 
     default_nameservers: list[str] = ["ns1.xosting.net", "ns2.xosting.net"]
+
+    # PowerDNS publishing (app.pdns_sync worker). Empty URL/key = worker refuses to start.
+    pdns_api_url: str = ""
+    pdns_api_key: str = ""
+    pdns_sync_interval_seconds: float = 30.0
     # Supported TLDs and yearly registration price (UZS).
     tld_prices: dict[str, Decimal] = {
         "uz": Decimal("60000"),
