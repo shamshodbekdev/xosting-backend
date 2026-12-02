@@ -97,14 +97,66 @@ All commands run from `/var/www/xosting-backend` as root.
 
 | Item | Where | Today |
 |---|---|---|
-| Receiving cards for manual top-ups | `NEXT_PUBLIC_MANUAL_CARDS` in `.env`, then `build-frontends` | The dashboard shows the app's **placeholder** cards |
-| TON wallet | `NEXT_PUBLIC_TON_WALLET` | **Placeholder** address |
 | Mail DNS at the registrar (Spaceship) | `mail` A, MX, SPF, DKIM, DMARC: see [Mail](#mail) | Not published: outgoing mail is likely to be marked as spam |
-| Payment providers | billing Django admin `https://api.xosting.net/api/v1/billing/admin/` | All disabled |
-| HUMO auto-confirm, Telegram | `HUMO_*`, `TELEGRAM_*` (see main README) | Off |
+| CHECKOUT.UZ shop API key | see [Payments](#payments-checkoutuz-and-humo) | Enabled, but CHECKOUT.UZ rejects the key (401) |
+| @HUMOcardbot linked to the HUMO card | see [Payments](#payments-checkoutuz-and-humo) | Not linked: HUMO Auto Pay is off, HUMO top-ups need a receipt |
 | Off-host backups | see [Backups](#backups) | Same disk only |
 
 After editing `.env`: `deploy/xostingctl up`.
+
+## Payments: CHECKOUT.UZ and HUMO
+
+Customers top up their balance and pay orders from it. Only the methods in
+`WALLET_DEPOSIT_METHODS` (`.env`, default `checkout,humo`) are offered; the API refuses the
+others and the dashboard shows only what `GET /api/v1/billing/deposits/options` returns. To
+add one later (e.g. `payme`): configure and enable its provider in Django admin, add it to
+`WALLET_DEPOSIT_METHODS`, `deploy/xostingctl up`.
+
+| Method | How it works | Who confirms |
+|---|---|---|
+| CHECKOUT.UZ (Payme, Click, Uzcard, Humo on CHECKOUT.UZ's page) | top-up invoice -> `create_payment` -> customer pays on checkout.uz -> webhook, re-checked with `status_payment` (and every 5 min by Celery) | automatic |
+| HUMO, Auto Pay **on** | unique amount (+1..999 so'm) on a card from `HUMO_CARDS` -> customer transfers -> `billing-humo-listener` reads @HUMOcardbot -> credited | automatic; staff for the rest (below) |
+| HUMO, Auto Pay **off** | full card number shown -> customer transfers and uploads the receipt | staff, admin.xosting.net -> To'lovlarni tasdiqlash |
+
+**CHECKOUT.UZ:** Django admin (`https://api.xosting.net/api/v1/billing/admin/`, account from
+`manage.py createsuperuser`) -> Payment providers -> CHECKOUT.UZ, `config`:
+`{"api_key": "<the shop's API key>", "webhook_token": "<openssl rand -hex 32>"}`, tick
+*is active*. The Kassa ID is not used anywhere. One payment is 1 000-10 000 000 so'm (the
+dashboard and the API enforce it). Keep `expire_seconds` at most 86400: the top-up invoice
+is voided after one day. Check the key without paying:
+`deploy/tests/payments-e2e.sh` reports `CHECKOUT.UZ: ok` (a payment page is created, never paid).
+
+**HUMO Auto Pay** needs, in this order:
+1. A Telegram account whose phone number is the one the HUMO card's SMS notifications go
+   to. Open @HUMOcardbot there, press "Telefon raqamimni yuborish"; the bot must list the
+   card. (If it answers "Sizda HUMO kartalari mavjud emas", the numbers differ and the bot
+   will never report a transfer.)
+2. `.env`: `HUMO_CARDS`, `HUMO_CARD_HOLDER`, `HUMO_TG_API_ID`, `HUMO_TG_API_HASH`
+   (my.telegram.org, same account), then
+   `deploy/xostingctl compose --profile humo run --rm billing-humo-listener python manage.py humo_login`
+   and put the printed string in `HUMO_TG_SESSION` (full access to that Telegram account:
+   keep `.env` root-only). `xostingctl` starts the listener once `HUMO_TG_SESSION` is set.
+3. Send a small real transfer and check that `billing-humo-listener` logs it
+   (`deploy/xostingctl logs billing-humo-listener`), then switch *HUMO Auto Pay settings* on
+   in Django admin. Until then HUMO works with receipts.
+
+Only messages the bot sends count (anything the account itself types in the bot chat is
+ignored and logged). What the bot cannot settle on its own is in admin.xosting.net ->
+To'lovlarni tasdiqlash:
+- *Kutilayotgan*: receipts to approve or reject, and HUMO transfers still waiting;
+- an expired HUMO deposit (60 min without a matching transfer) can still be approved once
+  the money is seen in the bank app; an exact transfer arriving up to 24 h late settles it
+  automatically;
+- *HUMO bot*: transfers that matched nothing (wrong amount, unknown payer). *Biriktirish*
+  credits the amount actually received to the customer's deposit.
+
+The alert bot (`payments_url` in `/etc/xosting-alert/alert.conf`) sends each new receipt,
+expired HUMO deposit and unmatched transfer to Telegram, and alerts when receipts wait over
+an hour, CHECKOUT.UZ refuses payments, or the listener stops while Auto Pay is on.
+
+Test everything (no money moves; HUMO notifications are simulated, the test user is deleted):
+
+    deploy/tests/payments-e2e.sh
 
 ## nginx (inside ISPmanager's nginx)
 

@@ -10,6 +10,10 @@ if grep -qx 'XOSTING_ISPMANAGER=1' .env 2>/dev/null; then
   C+=(-f infrastructure/docker-compose.ispmanager.yml)
 fi
 C+=(--env-file .env)
+# The HUMO listener (profile "humo") runs once its Telegram session is set in .env.
+if grep -q '^HUMO_TG_SESSION=.' .env 2>/dev/null; then
+  C+=(--profile humo)
+fi
 
 usage() {
   cat <<USAGE
