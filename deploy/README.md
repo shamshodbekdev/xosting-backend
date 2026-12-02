@@ -62,6 +62,7 @@ All commands run from `/var/www/xosting-backend` as root.
 | Backup now | `deploy/xostingctl backup` |
 | Reinstall nginx config | `deploy/xostingctl nginx` (fills in `PUBLIC_IP` and `GATEWAY_PORT` from `.env`, runs `nginx -t`, reloads) |
 | Re-apply hosting plans | `deploy/ispmanager/presets.sh` |
+| MySQL Governor | `dbtop` (live usage per account), `dbctl list`, `dbctl list-restricted`, `dbctl unrestrict <account>` |
 | End-to-end check | `ADMIN_EMAIL=… ADMIN_PASSWORD=… deploy/tests/e2e-smoke.sh` (creates an `e2e-*@example.com` customer, see below) |
 | Anything else | `deploy/xostingctl compose <docker compose args>` |
 
@@ -213,11 +214,47 @@ Runtimes available to customers:
 | | |
 |---|---|
 | PHP | alt-php 5.6, 7.4, 8.1–8.4 via LSAPI. `pdo`, `mysqli`, `pdo_mysql`, `pgsql`, `pdo_pgsql`, `igbinary`, `redis` enabled for 8.2–8.4 |
-| MySQL | 8.0, local only. MySQL Governor is installed but **disabled** (`service db_governor restart` to enable per-user MySQL limits) |
+| MySQL | 8.0, local only. Per-account limits by MySQL Governor, see [MySQL Governor](#mysql-governor) |
 | PostgreSQL | 13 through ISPmanager, local only: 5432 is dropped by the firewall rule "PostgreSQL: local only" except from the server's own addresses. PostgreSQL 13 is past upstream EOL: plan an upgrade |
 | Node.js | 22 (`node`, `npm` inside CageFS), ISPmanager Node.js sites |
 | Python | 3.10–3.14 |
 | Redis | `redis-server` 7.2 inside CageFS, **one private instance per account** (no shared server, so tenants cannot read each other's keys), counted against the account's LVE limits: `redis-server --port 0 --unixsocket ~/.redis.sock --unixsocketperm 700 --daemonize yes --dir ~ --pidfile ~/.redis.pid` |
+
+### MySQL Governor
+
+`db_governor` (enabled at boot) watches every MySQL account; MySQL is CloudLinux's
+governor build (`cl-MySQL80`, `8.0.46-cll-lve`). Config: `/etc/container/mysql-governor.xml`
+(root, 600; included in the nightly config backup). It connects as ISPmanager's MySQL
+administrator `ispmgr`, written there by `mysqlgovernor.py --update-config-auth`.
+
+| Account | CPU % (current/short/mid/long) | Read / write MB/s |
+|---|---|---|
+| default (every customer) | 100/90/80/70 (one core) | 50/40/30/20 |
+| xosting (staff, `express`) | 400/380/350/300 | 100/90/80/70 |
+
+The four values are checked over the current, 15 s, 60 s and 300 s averages. Mode `abusers`:
+an account over a limit is restricted (`dbctl list-restricted`, `dbtop` cause `R/…`) and
+its MySQL queries run inside **the account's own LVE**, so they get the plan's CPU/IO (a
+Start account: 10 % of a core) until the restriction expires (60 s, 15 min, 1 h, 1 day as
+it repeats). The MySQL users of ISPmanager (`ispmgr`, `coremgr`), PowerDNS and Roundcube
+are ignored, so DNS, webmail and the panel are never throttled.
+
+Limits for one account: `dbctl set default ...` works. **`dbctl set <account>` fails on
+ISPmanager** (CloudLinux's ISPmanager plugin cannot list panel users): add a
+`<user name="<account>" mode="restrict">` block with `<limit name="cpu|read|write" .../>`
+(read/write in bytes/s) to the XML and `systemctl restart db_governor`, like `xosting`.
+
+**User map.** Governor can only move queries into an LVE if it knows which account a
+MySQL user belongs to. CloudLinux's generator (`mysqlgovernor.py --dbupdate`) does not
+support ISPmanager and writes nothing; without a map, restrictions are logged but throttle
+nothing. [`deploy/ispmanager/dbgovernor-map.sh`](ispmanager/dbgovernor-map.sh) builds
+`/etc/container/dbuser-map` from ISPmanager's database owners and the MySQL grants, and
+restarts `db_governor` when it changes. `xosting-dbgovernor-map.timer` runs it every
+5 minutes, so a database a customer creates is limited within 5 minutes.
+
+Verified 2026-12-02 with a temporary Start account: 3 parallel CPU-bound queries were
+restricted within 10 s; with the map in place they were held to about 10 % CPU in total,
+and the same query took 17.8 s unrestricted and 196.5 s restricted.
 
 ### Disk quotas (not yet enforced)
 
@@ -238,7 +275,7 @@ preset (5/15/40/100 GB) and re-run the users' quota sync in ISPmanager.
 | Updates | `dnf-automatic.timer` installs security updates daily |
 | Users | `deploy` (wheel, docker) for key-based logins (root's keys copied), password locked |
 | Containers | Services run as non-root; front-ends and pdns-sync have read-only root filesystems, `no-new-privileges`, all capabilities dropped |
-| Customers | CageFS for every preset, LVE limits, PHP per-user via LSAPI (MySQL Governor installed but disabled) |
+| Customers | CageFS for every preset, LVE limits, MySQL Governor, PHP per-user via LSAPI |
 | SELinux | Disabled (as installed by CloudLinux/ISPmanager) |
 
 ## Backups
@@ -309,6 +346,11 @@ Remove it afterwards: delete its rows (by `user_id`) from billing_db `billing_wa
 
 ## Known issues
 
+* An account cannot be deleted while MySQL Governor holds its queries in the account's
+  LVE: ISPmanager's `user.delete` (also behind the platform's terminate) waits in
+  `lvectl delete <uid>` until those queries end. Before deleting a restricted account,
+  kill its queries (`SELECT id FROM information_schema.processlist WHERE user LIKE
+  '<account>\_%'`, then `KILL <id>`) and `dbctl unrestrict <account>`.
 * Terminating a hosting account deletes the ISPmanager user and its site, but ISPmanager
   leaves the site's DNS zone behind. Remove it in the panel (DNS management) or with
   `mgrctl -m ispmgr domain.delete elid=<domain>`.

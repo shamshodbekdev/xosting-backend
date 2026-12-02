@@ -1,0 +1,7 @@
+[Unit]
+Description=Map ISPmanager MySQL users to hosting accounts for MySQL Governor
+After=mysqld.service db_governor.service
+
+[Service]
+Type=oneshot
+ExecStart=/var/www/xosting-backend/deploy/ispmanager/dbgovernor-map.sh

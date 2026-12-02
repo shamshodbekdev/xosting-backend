@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the MySQL Governor user map every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

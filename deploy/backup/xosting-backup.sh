@@ -80,7 +80,7 @@ log "config: archive"
 tar -czf config.tar.gz --absolute-names --ignore-failed-read \
   "$REPO_DIR/.env" /etc/nginx/nginx.conf /etc/nginx/conf.d /etc/nginx/snippets \
   /etc/letsencrypt /etc/fail2ban/jail.local /etc/fail2ban/jail.d /etc/ssh/sshd_config.d \
-  /etc/pdns /etc/systemd/system/xosting.service /etc/systemd/system/xosting-backup.service \
+  /etc/pdns /etc/container/mysql-governor.xml /etc/systemd/system/xosting.service /etc/systemd/system/xosting-backup.service \
   /etc/systemd/system/xosting-backup.timer 2>/dev/null
 
 chmod 600 -- *
