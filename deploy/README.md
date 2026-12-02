@@ -159,6 +159,37 @@ Test everything (no money moves; HUMO notifications are simulated, the test user
 
     deploy/tests/payments-e2e.sh
 
+## Website live chat
+
+The chat bubble on xosting.net talks to support-service
+(`/api/v1/support/chat/public/*`, no login; the visitor gets a per-conversation token kept
+in the browser). Operators answer in **admin.xosting.net → Live chat**.
+
+- The site shows **Onlayn** only while at least one operator has the admin panel open with
+  the *Chat: Onlayn* switch on (topbar or Live chat page). The panel sends a heartbeat every
+  20 s; presence expires 120 s after the last one, and closing the tab goes offline at once.
+- Offline, visitors can still write (name, phone, message): the conversation waits in the
+  Live chat list, and the alert bot reports visitors left unanswered for
+  `chat_wait_warn_minutes` (default 2) when `chat_url` is set in `/etc/xosting-alert/alert.conf`.
+- Limits (support-service settings): 6 new conversations per IP per hour, 30 messages per
+  conversation per 10 minutes, 2000 characters per message; a hidden honeypot field drops bots.
+
+## Password reset
+
+`auth.xosting.net/forgot-password` → `POST /api/v1/auth/password/reset` (always 204, so
+it does not reveal which emails have accounts) → notification-service emails a one-hour,
+single-use link to `PASSWORD_RESET_URL` (default `https://auth.xosting.net/reset-password`)
+→ `POST /api/v1/auth/password/reset/confirm` sets the password and signs out every session.
+The email goes through the SMTP account in `.env`, so mail DNS (SPF/DKIM) must be right for
+it to reach inboxes.
+
+## Domain prices
+
+One table, `TLD_PRICES` in `.env` (see `.env.example`), feeds domain-service (search
+results, `/api/v1/domains/tlds`) and billing-service (domain invoices); the landing page and
+the dashboard read the prices from the API, so a change needs only
+`deploy/xostingctl compose up -d domain-service billing-service billing-worker`.
+
 ## nginx (inside ISPmanager's nginx)
 
 `deploy/xostingctl nginx` installs `deploy/nginx/xosting.conf` and `xosting-api.conf.inc`
@@ -510,8 +541,9 @@ or 10001, and never put a quota on them.
 | `SHA256SUMS` | integrity check: `sha256sum -c SHA256SUMS` |
 
 Customer hosting accounts (files, mail, MySQL/PostgreSQL) are backed up by **ISPmanager's
-own backup** (presets have `backup=on` except Start). Configure its schedule and storage
-in the panel.
+own backup** (presets have `backup=on` except Start): full copies to `/var/backup` every day
+at 03:00, last 7 kept (`/usr/local/mgr5/etc/backup.conf`; reports in
+`/usr/local/mgr5/var/backup2_report/`). First run verified 2026-12-02 (full, 12 MB).
 
 **Backups are on the same disk as the data.** Copy them off the host, e.g. a nightly
 `rsync -a /var/backups/xosting/ backup@other-host:xosting/` or an object-storage sync.

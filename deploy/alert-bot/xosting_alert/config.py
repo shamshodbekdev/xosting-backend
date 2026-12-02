@@ -46,6 +46,8 @@ class Config:
     quota_warn_pct: float = 90
     # a top-up waiting for staff (HUMO receipt) longer than this is reported
     payment_wait_warn_minutes: float = 60
+    # a website chat visitor left without an answer longer than this is reported
+    chat_wait_warn_minutes: float = 2
     critical_repeat_minutes: int = 30
     # what to watch
     units: list[str] = field(default_factory=list)
@@ -64,6 +66,8 @@ class Config:
     restart_whitelist: list[str] = field(default_factory=list)
     # where staff approve top-ups (empty = do not watch payments)
     payments_url: str = ""
+    # where staff answer the website live chat (empty = do not watch the chat)
+    chat_url: str = ""
     summary_time: str = "09:00"
     timezone: str = "Asia/Tashkent"
 
@@ -139,4 +143,5 @@ def load(path: str = CONFIG_FILE, token: str | None = None) -> Config:
     cfg.sshd_paths = _words(ch.get("sshd_paths", "/etc/ssh/sshd_config /etc/ssh/sshd_config.d"))
     cfg.restart_whitelist = _words(ch.get("restart_whitelist", ""))
     cfg.payments_url = ch.get("payments_url", "").strip()
+    cfg.chat_url = ch.get("chat_url", "").strip()
     return cfg

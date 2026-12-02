@@ -195,6 +195,40 @@ class CheckFunctionsTest(unittest.TestCase):
         keys = [f.key for f in checks.check_payments(self.ctx(run, {"seen": []}, payments_url=self.PAY_URL))]
         self.assertEqual(keys, ["humo-listener"])
 
+    CHAT_URL = "https://admin.example/dashboard/chat"
+    NOW = 1_800_000_000.0
+
+    def chat_run(self, rows, rc=0):
+        return fake_run({"docker exec": (rc, json.dumps(rows) + "\n")})
+
+    def test_chat_skip_without_url(self):
+        with self.assertRaises(SkipCheck):
+            checks.check_chat(self.ctx(self.chat_run([])))
+
+    def test_chat_skip_when_db_down(self):
+        with self.assertRaises(SkipCheck):
+            checks.check_chat(self.ctx(self.chat_run([], rc=1), chat_url=self.CHAT_URL))
+
+    def test_chat_quiet_while_waiting_is_short(self):
+        rows = [{"n": "Ali", "p": "+998901234567", "t": self.NOW - 60}]
+        self.assertEqual(checks.check_chat(self.ctx(self.chat_run(rows), chat_url=self.CHAT_URL)), [])
+
+    def test_chat_reports_visitors_waiting_too_long(self):
+        rows = [{"n": "Ali <b>", "p": "+998901234567", "t": self.NOW - 5 * 60},
+                {"n": "Vali", "p": "+998911112233", "t": self.NOW - 30}]
+        [finding] = checks.check_chat(self.ctx(self.chat_run(rows), chat_url=self.CHAT_URL))
+        self.assertEqual((finding.key, finding.severity), ("chat-waiting", "warning"))
+        self.assertIn("1 ta mijoz", finding.text)
+        self.assertIn("Ali &lt;b&gt; (+998901234567, 5 daq.)", finding.text)
+        self.assertNotIn("Vali", finding.text)
+        self.assertIn(self.CHAT_URL, finding.text)
+
+    def test_chat_lists_at_most_five(self):
+        rows = [{"n": f"V{i}", "p": "+998900000000", "t": self.NOW - 600 - i} for i in range(7)]
+        [finding] = checks.check_chat(self.ctx(self.chat_run(rows), chat_url=self.CHAT_URL))
+        self.assertIn("7 ta mijoz", finding.text)
+        self.assertIn("yana 2 ta", finding.text)
+
     def test_units(self):
         run = fake_run({"systemctl is-active": (3, "active\nfailed\n")})
         findings = checks.check_units(self.ctx(run))

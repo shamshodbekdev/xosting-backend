@@ -79,3 +79,6 @@ restart_whitelist = nginx httpd exim dovecot fail2ban pdns ihttpd db_governor xo
 # stopped HUMO listener are reported (empty = payments are not watched). Each new
 # receipt, expired HUMO deposit and unmatched transfer goes to @Xosting_Notice_bot.
 payments_url = https://admin.xosting.net/dashboard/payments
+# where staff answer the website live chat: a visitor left without an answer for
+# chat_wait_warn_minutes is reported (empty = the chat is not watched)
+chat_url = https://admin.xosting.net/dashboard/chat

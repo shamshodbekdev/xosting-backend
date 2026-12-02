@@ -788,6 +788,47 @@ def check_payments(ctx: Context) -> list[Finding]:
     return out
 
 
+CHAT_SQL = """
+select coalesce(json_agg(json_build_object(
+    'n', s.visitor_name, 'p', s.visitor_phone, 't', extract(epoch from w.since))), '[]')
+from chat_sessions s
+cross join lateral (
+  select min(m.created_at) as since from chat_messages m
+  where m.session_id = s.id and m.author = 'visitor'
+    and m.created_at > coalesce((select max(x.created_at) from chat_messages x
+                                 where x.session_id = s.id and x.author = 'staff'), '-infinity')
+) w
+where s.status = 'open' and w.since is not null
+"""
+
+
+def check_chat(ctx: Context) -> list[Finding]:
+    """Website live chat: visitors waiting for an operator's answer.
+
+    One alert per waiting spell: it fires once and clears when every waiting visitor
+    has an answer (or the chat is closed).
+    """
+    cfg = ctx.cfg
+    if not cfg.chat_url:
+        raise SkipCheck("chat_url is not set")
+    postgres = f"{cfg.compose_project}-postgres-1"
+    rc, text = ctx.run(["docker", "exec", postgres, "psql", "-U", "postgres", "-d", "support_db",
+                        "-AtX", "-c", CHAT_SQL], 30)
+    if rc != 0:
+        raise SkipCheck(f"support_db unreachable: {text.strip()[:200]}")
+    waiting = json.loads(text.strip().splitlines()[-1])
+    late = sorted((w for w in waiting if ctx.now - w["t"] > cfg.chat_wait_warn_minutes * 60),
+                  key=lambda w: w["t"])
+    if not late:
+        return []
+    who = ", ".join(f"{esc(w['n'])} ({esc(w['p'])}, {int((ctx.now - w['t']) // 60)} daq.)"
+                    for w in late[:5])
+    more = f" va yana {len(late) - 5} ta" if len(late) > 5 else ""
+    return [Finding("chat-waiting", "warning",
+                    f"💬 Onlayn chatda {len(late)} ta mijoz javob kutyapti: {who}{more}. "
+                    f"Javob berish: {esc(cfg.chat_url)}")]
+
+
 CHECKS: dict[str, tuple[Callable[[Context], list[Finding]], int]] = {
     "system": (check_system, 60),
     "units": (check_units, 60),
@@ -799,6 +840,7 @@ CHECKS: dict[str, tuple[Callable[[Context], list[Finding]], int]] = {
     "exim": (check_exim, 60),
     "governor": (check_governor, 60),
     "payments": (check_payments, 60),
+    "chat": (check_chat, 60),
     "quota": (check_quota, 300),
     "lve": (check_lve, 300),
     "backup": (check_backup, 300),
