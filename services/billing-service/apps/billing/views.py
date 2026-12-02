@@ -13,11 +13,21 @@ from rest_framework.views import APIView
 from apps.payments import services as payments
 from apps.payments.providers.base import ProviderError, ProviderMisconfigured
 
-from . import services, wallet
-from .models import Deposit, Invoice, Plan, Subscription, Wallet, WalletTransaction
+from . import methods, services, wallet
+from .models import (
+    CardTransfer,
+    Deposit,
+    Invoice,
+    Plan,
+    Subscription,
+    Wallet,
+    WalletTransaction,
+)
 from .permissions import IsStaff
 from .serializers import (
     BILLING_CYCLES,
+    CardTransferAssignSerializer,
+    CardTransferSerializer,
     DepositCreatedSerializer,
     DepositCreateSerializer,
     DepositOptionsSerializer,
@@ -291,12 +301,14 @@ class DepositViewSet(
     serializer_class = DepositSerializer
 
     def get_queryset(self) -> QuerySet:
-        queryset = self.scope_queryset(Deposit.objects.defer("receipt"))
+        queryset = self.scope_queryset(
+            Deposit.objects.defer("receipt").select_related("card_transfer")
+        )
         params = self.request.query_params
         if status_filter := params.get("status"):
             queryset = queryset.filter(status__in=status_filter.split(","))
         if channel := params.get("channel"):
-            queryset = queryset.filter(channel=channel)
+            queryset = queryset.filter(channel__in=channel.split(","))
         return queryset
 
     @extend_schema(
@@ -374,12 +386,20 @@ class DepositViewSet(
     @extend_schema(responses=DepositOptionsSerializer)
     @action(detail=False, methods=["get"])
     def options(self, request) -> Response:
-        """Deposit limits and whether HUMO transfers are confirmed automatically."""
+        """The deposit methods customers can use now, with their limits."""
+        options = methods.available()
+        humo = next((o for o in options if o.method == Deposit.Method.HUMO), None)
         data = {
             "currency": settings.BILLING_CURRENCY,
             "min_amount": settings.WALLET_MIN_DEPOSIT,
             "max_amount": settings.WALLET_MAX_DEPOSIT,
-            "humo_auto_confirm": wallet.card_transfers_enabled(),
+            "humo_auto_confirm": bool(humo and humo.auto_confirm),
+            "methods": [o.as_dict() for o in options],
+            "humo_card": (
+                {"number": settings.HUMO_CARDS[0], "holder": settings.HUMO_CARD_HOLDER}
+                if humo and not humo.auto_confirm and settings.HUMO_CARDS
+                else None
+            ),
         }
         return Response(DepositOptionsSerializer(data).data)
 
@@ -420,3 +440,39 @@ class DepositViewSet(
         except services.BillingError as exc:
             raise Conflict(str(exc)) from exc
         return Response(DepositSerializer(Deposit.objects.defer("receipt").get(pk=deposit.pk)).data)
+
+
+class CardTransferViewSet(viewsets.ReadOnlyModelViewSet):
+    """Staff: transfers @HUMOcardbot reported, and crediting the ones the bot
+    could not match to a deposit on its own (``?status=unmatched``)."""
+
+    serializer_class = CardTransferSerializer
+    permission_classes = [IsStaff]
+
+    def get_queryset(self) -> QuerySet:
+        queryset = CardTransfer.objects.select_related("deposit").order_by("-received_at")
+        if status_filter := self.request.query_params.get("status"):
+            queryset = queryset.filter(status__in=status_filter.split(","))
+        return queryset
+
+    @extend_schema(request=CardTransferAssignSerializer, responses=CardTransferSerializer)
+    @action(detail=True, methods=["post"])
+    def assign(self, request, pk=None) -> Response:
+        serializer = CardTransferAssignSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        transfer = self.get_object()
+        try:
+            transfer = wallet.assign_card_transfer(
+                str(transfer.pk),
+                deposit_id=str(serializer.validated_data["deposit"]),
+                reviewer_id=str(request.user.id),
+            )
+        except Deposit.DoesNotExist as exc:
+            raise ValidationError({"deposit": "No such deposit."}) from exc
+        except services.BillingError as exc:
+            raise Conflict(str(exc)) from exc
+        return Response(
+            CardTransferSerializer(
+                CardTransfer.objects.select_related("deposit").get(pk=transfer.pk)
+            ).data
+        )

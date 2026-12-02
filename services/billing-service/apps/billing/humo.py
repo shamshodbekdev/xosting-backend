@@ -141,9 +141,11 @@ class HumoListener:
     def credit_in(self, message) -> ParsedNotification | None:
         """The incoming transfer to one of our cards this bot message reports, if any."""
         if not is_from_bot(message, self.bot_id):
-            if getattr(message, "out", False):
+            parsed = parse_message(getattr(message, "raw_text", None) or "")
+            if parsed is not None and parsed.type is TransactionType.CREDIT:
+                # Commands like /start are normal; a credit notice not sent by the bot is not.
                 logger.warning(
-                    "ignored a message the account itself wrote in the bot chat",
+                    "ignored a credit notification the bot did not send",
                     extra={"message_id": getattr(message, "id", None)},
                 )
             return None

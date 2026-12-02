@@ -64,6 +64,8 @@ class CheckoutProvider(BaseProvider):
     name = "CHECKOUT.UZ"
     sort_order = 10
     required_config = ("api_key", "webhook_token")
+    min_amount = MIN_AMOUNT
+    max_amount = MAX_AMOUNT
 
     # ---------------------------------------------------------------- API ---
     def _call(self, method: str, payload: dict[str, Any], **headers: str) -> dict[str, Any]:

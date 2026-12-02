@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 from . import wallet
 from .models import (
+    CardTransfer,
     Deposit,
     Invoice,
     InvoiceLine,
@@ -275,6 +276,10 @@ class WalletTransactionSerializer(serializers.ModelSerializer):
 
 class DepositSerializer(serializers.ModelSerializer):
     has_receipt = serializers.BooleanField(read_only=True)
+    #: Staff can approve it now (pending, or an auto transfer that expired unpaid).
+    can_approve = serializers.SerializerMethodField()
+    #: Staff can reject it now (pending, not an online payment).
+    can_reject = serializers.SerializerMethodField()
 
     class Meta:
         model = Deposit
@@ -297,9 +302,52 @@ class DepositSerializer(serializers.ModelSerializer):
             "reviewed_by",
             "reviewed_at",
             "reject_reason",
+            "can_approve",
+            "can_reject",
             "created_at",
         ]
         read_only_fields = fields
+
+    def get_can_reject(self, deposit: Deposit) -> bool:
+        return (
+            deposit.channel != Deposit.Channel.ONLINE and deposit.status == Deposit.Status.PENDING
+        )
+
+    def get_can_approve(self, deposit: Deposit) -> bool:
+        if self.get_can_reject(deposit):
+            return True
+        if not wallet.expired_by_system(deposit):
+            return False
+        try:
+            deposit.card_transfer  # noqa: B018  (reverse one-to-one: raises when absent)
+        except CardTransfer.DoesNotExist:
+            return True
+        return False
+
+
+class CardTransferSerializer(serializers.ModelSerializer):
+    deposit_number = serializers.CharField(source="deposit.number", default=None)
+
+    class Meta:
+        model = CardTransfer
+        fields = [
+            "id",
+            "source",
+            "amount",
+            "currency",
+            "card_last4",
+            "performed_at",
+            "received_at",
+            "status",
+            "deposit",
+            "deposit_number",
+            "raw_text",
+        ]
+        read_only_fields = fields
+
+
+class CardTransferAssignSerializer(serializers.Serializer):
+    deposit = serializers.UUIDField()
 
 
 def is_card_transfer(attrs: dict) -> bool:
@@ -326,6 +374,21 @@ class DepositCreateSerializer(serializers.Serializer):
     comment = serializers.CharField(max_length=500, required=False, default="", allow_blank=True)
 
     def validate(self, attrs: dict) -> dict:
+        from . import methods
+
+        option = methods.option_for(attrs["method"])
+        if option is None:
+            raise serializers.ValidationError(
+                {"method": "This payment method is not available."}, code="method_unavailable"
+            )
+        if not option.min_amount <= attrs["amount"] <= option.max_amount:
+            raise serializers.ValidationError(
+                {
+                    "amount": f"The amount must be between {option.min_amount:.0f} "
+                    f"and {option.max_amount:.0f}."
+                },
+                code="amount_out_of_range",
+            )
         if attrs["method"] in Deposit.MANUAL_METHODS and not is_card_transfer(attrs):
             receipt = attrs.get("receipt")
             if receipt is None:
@@ -338,11 +401,27 @@ class DepositCreateSerializer(serializers.Serializer):
         return attrs
 
 
+class DepositMethodOptionSerializer(serializers.Serializer):
+    method = serializers.CharField()
+    kind = serializers.ChoiceField(choices=["online", "transfer"])
+    auto_confirm = serializers.BooleanField()
+    min_amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+    max_amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+
+
+class ReceivingCardSerializer(serializers.Serializer):
+    number = serializers.CharField()
+    holder = serializers.CharField(allow_blank=True)
+
+
 class DepositOptionsSerializer(serializers.Serializer):
     currency = serializers.CharField()
     min_amount = serializers.DecimalField(max_digits=14, decimal_places=2)
     max_amount = serializers.DecimalField(max_digits=14, decimal_places=2)
     humo_auto_confirm = serializers.BooleanField()
+    methods = DepositMethodOptionSerializer(many=True)
+    #: The HUMO card to transfer to when HUMO deposits need a receipt (no auto-confirm).
+    humo_card = ReceivingCardSerializer(allow_null=True)
 
 
 class DepositRejectSerializer(serializers.Serializer):

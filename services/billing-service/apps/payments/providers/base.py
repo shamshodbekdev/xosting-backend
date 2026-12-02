@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from django.http import HttpRequest, HttpResponse
@@ -39,6 +40,9 @@ class BaseProvider:
     sort_order: ClassVar[int] = 0
     #: Keys that must be present in ``PaymentProvider.config``.
     required_config: ClassVar[tuple[str, ...]] = ()
+    #: Amounts the provider accepts for one payment (None: no limit of its own).
+    min_amount: ClassVar[Decimal | None] = None
+    max_amount: ClassVar[Decimal | None] = None
 
     def __init__(self, record: PaymentProvider):
         self.record = record

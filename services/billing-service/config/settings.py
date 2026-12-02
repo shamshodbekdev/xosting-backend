@@ -172,6 +172,9 @@ WALLET_RECEIPT_MAX_BYTES = env_int("WALLET_RECEIPT_MAX_MB", 5) * 1024 * 1024
 # Online top-ups go through the provider matching the chosen method; when that
 # provider is disabled, this aggregator (CHECKOUT.UZ) is used instead.
 WALLET_FALLBACK_PROVIDER = env("WALLET_FALLBACK_PROVIDER", "checkout")
+# Deposit methods customers may use (Deposit.Method values), in display order. An
+# online method is offered only while its provider (or the fallback) is active.
+WALLET_DEPOSIT_METHODS = env_list("WALLET_DEPOSIT_METHODS", ["checkout", "humo"])
 
 # --- HUMO auto-confirmation (humo_auto_pay) -----------------------------------------
 # Receiving HUMO cards (full numbers, comma-separated). When set, HUMO deposits

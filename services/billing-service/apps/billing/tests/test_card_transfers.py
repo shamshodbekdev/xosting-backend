@@ -171,6 +171,142 @@ def test_unpaid_deposits_expire_only_after_the_grace_period(customer_id):
     assert deposit.reject_reason == "The transfer was not received in time."
 
 
+# ------------------------------------------- late transfers and staff ---
+
+CARD_TRANSFERS = "/api/v1/billing/card-transfers"
+
+
+def _expired_deposit(client, amount="100000"):
+    deposit = _start(client, amount).json()["deposit"]
+    wallet.expire_card_transfer_deposits(now=timezone.now() + timedelta(hours=2))
+    assert Deposit.objects.get(pk=deposit["id"]).status == Deposit.Status.REJECTED
+    return deposit
+
+
+def test_late_exact_transfer_still_credits_its_expired_deposit(customer_client):
+    deposit = _expired_deposit(customer_client)
+
+    transfer = _transfer(deposit["amount"], received_at=timezone.now() + timedelta(hours=2))
+
+    assert transfer.status == CardTransfer.Status.MATCHED
+    stored = Deposit.objects.get(pk=deposit["id"])
+    assert stored.status == Deposit.Status.APPROVED
+    assert stored.reject_reason == ""
+    assert customer_client.get(WALLET).json()["balance"] == deposit["amount"]
+    assert _transfer(deposit["amount"], message_id=2).status == CardTransfer.Status.UNMATCHED
+
+
+def test_late_transfer_is_left_to_staff_when_two_expired_deposits_fit(customer_id, settings):
+    settings.HUMO_AMOUNT_SUFFIX_MAX = 1  # every 100000 deposit becomes 100001
+    first = wallet.create_card_transfer_deposit(customer_id, amount=Decimal("100000"))
+    wallet.expire_card_transfer_deposits(now=timezone.now() + timedelta(hours=2))
+    second = wallet.create_card_transfer_deposit(customer_id, amount=Decimal("100000"))
+    wallet.expire_card_transfer_deposits(now=timezone.now() + timedelta(hours=2))
+    assert first.amount == second.amount
+
+    transfer = _transfer(first.amount, received_at=timezone.now() + timedelta(hours=2))
+
+    assert transfer.status == CardTransfer.Status.UNMATCHED
+    assert wallet.get_wallet(customer_id).balance == 0
+
+
+def test_transfers_older_than_the_late_window_are_not_matched(customer_client):
+    deposit = _expired_deposit(customer_client)
+
+    transfer = _transfer(deposit["amount"], received_at=timezone.now() + timedelta(hours=25))
+
+    assert transfer.status == CardTransfer.Status.UNMATCHED
+
+
+def test_staff_can_approve_an_expired_auto_deposit_once(customer_client, staff_client):
+    deposit = _expired_deposit(customer_client)
+    listed = staff_client.get(f"{DEPOSITS}?channel=manual,auto").json()["results"]
+    assert [(d["id"], d["can_approve"], d["can_reject"]) for d in listed] == [
+        (deposit["id"], True, False)
+    ]
+
+    assert staff_client.post(f"{DEPOSITS}/{deposit['id']}/approve").status_code == 200
+    assert staff_client.post(f"{DEPOSITS}/{deposit['id']}/approve").status_code == 409
+    assert customer_client.get(WALLET).json()["balance"] == deposit["amount"]
+    # ...and the transfer, when it turns up, does not count again
+    assert _transfer(deposit["amount"]).status == CardTransfer.Status.UNMATCHED
+    assert WalletTransaction.objects.count() == 1
+
+
+def test_staff_cannot_reject_or_reapprove_a_deposit_staff_rejected(customer_client, staff_client):
+    deposit = _start(customer_client).json()["deposit"]
+    assert staff_client.post(f"{DEPOSITS}/{deposit['id']}/reject").status_code == 200
+
+    assert staff_client.post(f"{DEPOSITS}/{deposit['id']}/approve").status_code == 409
+    assert staff_client.post(f"{DEPOSITS}/{deposit['id']}/reject").status_code == 409
+
+
+def test_staff_credit_a_wrong_amount_transfer_with_the_amount_received(
+    customer_client, staff_client
+):
+    deposit = _start(customer_client).json()["deposit"]
+    wrong = _transfer("100000")  # the customer dropped the unique part
+    assert wrong.status == CardTransfer.Status.UNMATCHED
+
+    unmatched = staff_client.get(f"{CARD_TRANSFERS}?status=unmatched").json()["results"]
+    assert [t["id"] for t in unmatched] == [str(wrong.id)]
+
+    response = staff_client.post(
+        f"{CARD_TRANSFERS}/{wrong.id}/assign", {"deposit": deposit["id"]}, format="json"
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["status"] == "matched"
+    assert response.json()["deposit_number"] == deposit["number"]
+    stored = Deposit.objects.get(pk=deposit["id"])
+    assert stored.status == Deposit.Status.APPROVED
+    assert stored.amount == Decimal("100000")
+    assert stored.comment.startswith(f"Requested {Decimal(deposit['amount']):.0f}")
+    assert customer_client.get(WALLET).json()["balance"] == "100000.00"
+    again = staff_client.post(
+        f"{CARD_TRANSFERS}/{wrong.id}/assign", {"deposit": deposit["id"]}, format="json"
+    )
+    assert again.status_code == 409
+
+
+def test_transfer_cannot_be_assigned_to_another_card_or_a_settled_deposit(
+    customer_client, staff_client
+):
+    deposit = _start(customer_client).json()["deposit"]
+    other_card = _transfer(deposit["amount"], last4="9999")
+    response = staff_client.post(
+        f"{CARD_TRANSFERS}/{other_card.id}/assign", {"deposit": deposit["id"]}, format="json"
+    )
+    assert response.status_code == 409
+    assert "different card" in response.json()["error"]["message"]
+
+    paid = _transfer(deposit["amount"], message_id=2)
+    assert paid.status == CardTransfer.Status.MATCHED
+    stray = _transfer("5000", message_id=3)
+    response = staff_client.post(
+        f"{CARD_TRANSFERS}/{stray.id}/assign", {"deposit": deposit["id"]}, format="json"
+    )
+    assert response.status_code == 409
+    assert WalletTransaction.objects.count() == 1
+
+
+def test_transfer_cannot_pay_a_deposit_opened_after_it(customer_client, staff_client):
+    early = _transfer("100000", received_at=timezone.now() - timedelta(hours=1))
+    deposit = _start(customer_client).json()["deposit"]
+
+    response = staff_client.post(
+        f"{CARD_TRANSFERS}/{early.id}/assign", {"deposit": deposit["id"]}, format="json"
+    )
+
+    assert response.status_code == 409
+    assert "before this deposit" in response.json()["error"]["message"]
+    assert customer_client.get(WALLET).json()["balance"] == "0.00"
+
+
+def test_card_transfers_are_staff_only(customer_client):
+    assert customer_client.get(CARD_TRANSFERS).status_code == 403
+
+
 # ------------------------------------------------------ admin switch ---
 
 OPTIONS = f"{DEPOSITS}/options"
@@ -190,6 +326,16 @@ def test_deposit_options_report_auto_confirmation(customer_client):
         "min_amount": "1000.00",
         "max_amount": "50000000.00",
         "humo_auto_confirm": True,
+        "methods": [  # CHECKOUT.UZ is not active in this test
+            {
+                "method": "humo",
+                "kind": "transfer",
+                "auto_confirm": True,
+                "min_amount": "1000.00",
+                "max_amount": "50000000.00",
+            }
+        ],
+        "humo_card": None,  # auto-confirmed: each deposit gets its card and amount
     }
 
 
@@ -318,11 +464,12 @@ def test_backfill_records_only_credits_to_our_cards(customer_client, listener):
     assert customer_client.get(WALLET).json()["balance"] == deposit["amount"]
 
 
-def test_backfill_ignores_notifications_the_account_wrote_itself(customer_client, listener):
+def test_backfill_ignores_notifications_the_account_wrote_itself(customer_client, listener, caplog):
     """Typing a fake "🎉 To'ldirish" to the bot must not credit a pending deposit."""
     deposit = _start(customer_client).json()["deposit"]
     fake = humo_message(_amount_text(deposit))
     messages = [
+        own_message(3, "/start"),  # ordinary command: ignored quietly
         own_message(2, fake),
         bot_message(1, fake, sender_id=ACCOUNT_ID),  # incoming, but not from the bot
     ]
@@ -336,6 +483,8 @@ def test_backfill_ignores_notifications_the_account_wrote_itself(customer_client
     assert asyncio.run(listener.backfill()) == 0
     assert CardTransfer.objects.count() == 0
     assert Deposit.objects.get(pk=deposit["id"]).status == Deposit.Status.PENDING
+    warnings = [r for r in caplog.records if "bot did not send" in r.getMessage()]
+    assert sorted(r.message_id for r in warnings) == [1, 2]  # not the /start command
     assert customer_client.get(WALLET).json()["balance"] == "0.00"
 
 

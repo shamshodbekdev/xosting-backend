@@ -16,6 +16,12 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 DEPOSITS = "/api/v1/billing/deposits"
 
 
+@pytest.fixture(autouse=True)
+def every_method(settings):
+    """These tests cover the wallet itself, for every method it supports."""
+    settings.WALLET_DEPOSIT_METHODS = [m.value for m in Deposit.Method]
+
+
 def _receipt(content=PNG, name="check.png", content_type="image/png"):
     return SimpleUploadedFile(name, content, content_type=content_type)
 
@@ -114,7 +120,13 @@ def test_receipt_is_visible_to_owner_and_staff_only(customer_client, staff_clien
 
 
 def test_amount_limits_are_enforced(customer_client):
-    assert _manual_deposit(customer_client, amount="10").status_code == 409
+    response = _manual_deposit(customer_client, amount="10")
+
+    assert response.status_code == 400
+    assert "between 1000 and 50000000" in str(response.json()["error"]["details"]["amount"])
+    assert not Deposit.objects.exists()
+    with pytest.raises(services.BillingError):  # the wallet checks it too
+        wallet.create_online_deposit(str(uuid.uuid4()), amount=Decimal("10"), method="click")
 
 
 def test_paying_an_invoice_from_the_balance_activates_the_subscription(
@@ -186,7 +198,25 @@ def test_yearly_cycle_is_rejected_without_an_annual_price(customer_client, plan)
     assert response.status_code == 409
 
 
-def test_online_deposit_without_an_enabled_provider_is_closed(customer_client):
+def test_online_method_without_an_active_provider_is_not_offered(customer_client):
+    response = customer_client.post(
+        DEPOSITS, {"amount": "100000", "method": "payme"}, format="json"
+    )
+
+    assert response.status_code == 400
+    assert "not available" in str(response.json()["error"]["details"]["method"])
+    assert not Deposit.objects.exists()
+
+
+def test_online_deposit_is_closed_when_the_provider_goes_away(customer_client, monkeypatch):
+    """Offered when checked, gone when the checkout starts (disabled meanwhile)."""
+    from apps.billing import methods
+
+    monkeypatch.setattr(
+        methods,
+        "option_for",
+        lambda m: methods.MethodOption(m, methods.ONLINE, True, Decimal(1000), Decimal(10**7)),
+    )
     response = customer_client.post(
         DEPOSITS, {"amount": "100000", "method": "payme"}, format="json"
     )

@@ -255,12 +255,13 @@ class Deposit(TimestampedModel):
         CLICK = "click", "Click"
         UZUM = "uzum", "Uzum"
         PAYNET = "paynet", "Paynet"
+        CHECKOUT = "checkout", "CHECKOUT.UZ"
         HUMO = "humo", "Humo card"
         UZCARD = "uzcard", "Uzcard"
         VISA = "visa", "Visa card"
         TON = "ton", "TON wallet"
 
-    ONLINE_METHODS = (Method.PAYME, Method.CLICK, Method.UZUM, Method.PAYNET)
+    ONLINE_METHODS = (Method.CHECKOUT, Method.PAYME, Method.CLICK, Method.UZUM, Method.PAYNET)
     MANUAL_METHODS = (Method.HUMO, Method.UZCARD, Method.VISA, Method.TON)
 
     class Channel(models.TextChoices):

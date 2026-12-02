@@ -11,6 +11,7 @@ router.register("manage/plans", views.ManagedPlanViewSet, basename="managed-plan
 router.register("subscriptions", views.SubscriptionViewSet, basename="subscription")
 router.register("invoices", views.InvoiceViewSet, basename="invoice")
 router.register("deposits", views.DepositViewSet, basename="deposit")
+router.register("card-transfers", views.CardTransferViewSet, basename="card-transfer")
 
 urlpatterns = [
     path("wallet", views.WalletView.as_view(), name="wallet"),

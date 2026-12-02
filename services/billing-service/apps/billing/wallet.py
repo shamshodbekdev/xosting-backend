@@ -241,22 +241,41 @@ def settle_topup(invoice: Invoice, *, now: datetime) -> None:
     )
 
 
-def _pending_manual(deposit_id: str) -> Deposit:
-    """A pending deposit staff may review: manual ones, and auto-confirmed card
-    transfers whose notification never matched (e.g. a wrong amount was sent)."""
+def expired_by_system(deposit: Deposit) -> bool:
+    """An auto-confirmed transfer the system closed because no notification matched it
+    in time (no person reviewed it). Staff may still approve it: the money can arrive
+    late, or with an amount the bot could not match."""
+    return (
+        deposit.channel == Deposit.Channel.AUTO
+        and deposit.status == Deposit.Status.REJECTED
+        and deposit.reviewed_by is None
+        and deposit.reject_reason == EXPIRED_REASON
+    )
+
+
+def _reviewable(deposit_id: str, *, approving: bool) -> Deposit:
+    """A deposit staff may review: pending manual ones, pending auto-confirmed card
+    transfers whose notification never matched (e.g. a wrong amount was sent) and, to
+    approve only, auto-confirmed transfers that expired without any transfer."""
     deposit = Deposit.objects.select_for_update().get(pk=deposit_id)
     if deposit.channel == Deposit.Channel.ONLINE:
         raise services.BillingError("Online deposits are settled by the payment provider.")
-    if deposit.status != Deposit.Status.PENDING:
-        raise services.BillingError(f"Deposit is already {deposit.status}.")
-    return deposit
+    if deposit.status == Deposit.Status.PENDING:
+        return deposit
+    if approving and expired_by_system(deposit) and not _has_transfer(deposit):
+        return deposit
+    raise services.BillingError(f"Deposit is already {deposit.status}.")
+
+
+def _has_transfer(deposit: Deposit) -> bool:
+    return CardTransfer.objects.filter(deposit=deposit).exists()
 
 
 @transaction.atomic
 def approve_deposit(deposit_id: str, *, reviewer_id: str) -> Deposit:
     deposit = Deposit.objects.get(pk=deposit_id)
     wallet = _locked_wallet(str(deposit.user_id))  # wallet first: same order as payments
-    deposit = _pending_manual(deposit_id)
+    deposit = _reviewable(deposit_id, approving=True)
     now = timezone.now()
     _post(
         wallet,
@@ -269,7 +288,10 @@ def approve_deposit(deposit_id: str, *, reviewer_id: str) -> Deposit:
     deposit.status = Deposit.Status.APPROVED
     deposit.reviewed_by = reviewer_id
     deposit.reviewed_at = now
-    deposit.save(update_fields=["status", "reviewed_by", "reviewed_at", "updated_at"])
+    deposit.reject_reason = ""
+    deposit.save(
+        update_fields=["status", "reviewed_by", "reviewed_at", "reject_reason", "updated_at"]
+    )
     publish_event(
         "deposit.approved", user_id=str(deposit.user_id), payload=_deposit_payload(deposit)
     )
@@ -281,7 +303,7 @@ def approve_deposit(deposit_id: str, *, reviewer_id: str) -> Deposit:
 
 @transaction.atomic
 def reject_deposit(deposit_id: str, *, reviewer_id: str, reason: str = "") -> Deposit:
-    deposit = _pending_manual(deposit_id)
+    deposit = _reviewable(deposit_id, approving=False)
     deposit.status = Deposit.Status.REJECTED
     deposit.reviewed_by = reviewer_id
     deposit.reviewed_at = timezone.now()
@@ -306,6 +328,10 @@ def reject_deposit(deposit_id: str, *, reviewer_id: str, reason: str = "") -> De
 
 # Notification timestamps have minute precision and clocks drift a little.
 CLOCK_SKEW = timedelta(minutes=2)
+# A transfer that arrives after its deposit expired still settles it automatically
+# within this window, as long as exactly one expired deposit fits.
+LATE_MATCH_WINDOW = timedelta(hours=24)
+EXPIRED_REASON = "The transfer was not received in time."
 _ALLOCATION_ATTEMPTS = 5
 
 
@@ -401,11 +427,17 @@ def record_card_transfer(
         .only("id", "user_id")
         .first()
     )
+    if candidate is None:
+        candidate = _late_candidate(
+            amount=amount, currency=currency, card_last4=card_last4, received_at=received_at
+        )
     deposit = None
     if candidate is not None:
         wallet = _locked_wallet(str(candidate.user_id))  # wallet first: same order as approvals
         deposit = Deposit.objects.select_for_update().get(pk=candidate.pk)
-        if deposit.status != Deposit.Status.PENDING:  # settled concurrently
+        if deposit.status != Deposit.Status.PENDING and not (
+            expired_by_system(deposit) and not _has_transfer(deposit)
+        ):  # settled concurrently
             deposit = None
 
     transfer = CardTransfer.objects.create(
@@ -427,25 +459,106 @@ def record_card_transfer(
         )
         return transfer
 
+    _settle_with_transfer(wallet, deposit, transfer)
+    return transfer
+
+
+def _late_candidate(
+    *, amount: Decimal, currency: str, card_last4: str, received_at: datetime
+) -> Deposit | None:
+    """The one expired deposit a late transfer pays, if exactly one fits (else: staff)."""
+    candidates = list(
+        Deposit.objects.filter(
+            channel=Deposit.Channel.AUTO,
+            status=Deposit.Status.REJECTED,
+            reviewed_by__isnull=True,
+            reject_reason=EXPIRED_REASON,
+            currency=currency,
+            amount=amount,
+            destination__endswith=card_last4,
+            created_at__lte=received_at + CLOCK_SKEW,
+            created_at__gte=received_at - LATE_MATCH_WINDOW,
+            card_transfer__isnull=True,
+        ).only("id", "user_id")[:2]
+    )
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _settle_with_transfer(
+    wallet: Wallet, deposit: Deposit, transfer: CardTransfer, *, reviewer_id: str | None = None
+) -> None:
+    """Credit what the transfer brought and mark the deposit approved (locked rows)."""
     now = timezone.now()
+    requested = deposit.amount
+    deposit.amount = transfer.amount
     _post(
         wallet,
         kind=WalletTransaction.Kind.DEPOSIT,
-        amount=deposit.amount,
+        amount=transfer.amount,
         description=f"Deposit {deposit.number} ({deposit.get_method_display()})",
         deposit=deposit,
+        created_by=reviewer_id,
     )
+    if transfer.amount != requested:
+        deposit.comment = (
+            f"Requested {requested:.0f}, transferred {transfer.amount:.0f}. {deposit.comment}"
+        ).strip()[:500]
     deposit.status = Deposit.Status.APPROVED
-    deposit.payer_account = f"*{card_last4}"[:128]
+    deposit.payer_account = f"*{transfer.card_last4}"[:128]
+    deposit.reviewed_by = reviewer_id
     deposit.reviewed_at = now
-    deposit.save(update_fields=["status", "payer_account", "reviewed_at", "updated_at"])
+    deposit.reject_reason = ""
+    deposit.save(
+        update_fields=[
+            "amount",
+            "comment",
+            "status",
+            "payer_account",
+            "reviewed_by",
+            "reviewed_at",
+            "reject_reason",
+            "updated_at",
+        ]
+    )
     publish_event(
         "deposit.approved", user_id=str(deposit.user_id), payload=_deposit_payload(deposit)
     )
     logger.info(
         "card transfer confirmed deposit",
-        extra={"deposit_id": str(deposit.id), "transfer_id": str(transfer.id)},
+        extra={
+            "deposit_id": str(deposit.id),
+            "transfer_id": str(transfer.id),
+            "reviewer_id": reviewer_id,
+        },
     )
+
+
+@transaction.atomic
+def assign_card_transfer(transfer_id: str, *, deposit_id: str, reviewer_id: str) -> CardTransfer:
+    """Staff: credit an unmatched transfer to the HUMO deposit it pays.
+
+    For transfers the bot could not match on its own: a different amount than asked
+    for, or several expired deposits of the same amount. The amount actually
+    transferred is what gets credited.
+    """
+    deposit = Deposit.objects.get(pk=deposit_id)
+    wallet = _locked_wallet(str(deposit.user_id))  # wallet -> deposit -> transfer
+    deposit = _reviewable(deposit_id, approving=True)
+    if deposit.channel != Deposit.Channel.AUTO:
+        raise services.BillingError("Only card-transfer (HUMO) deposits can take a transfer.")
+    transfer = CardTransfer.objects.select_for_update().get(pk=transfer_id)
+    if transfer.status != CardTransfer.Status.UNMATCHED:
+        raise services.BillingError("This transfer is already credited.")
+    if transfer.currency != deposit.currency:
+        raise services.BillingError("The transfer and the deposit use different currencies.")
+    if not deposit.destination.endswith(transfer.card_last4):
+        raise services.BillingError("The transfer went to a different card.")
+    if deposit.created_at > transfer.received_at + CLOCK_SKEW:
+        raise services.BillingError("The transfer arrived before this deposit was opened.")
+    transfer.status = CardTransfer.Status.MATCHED
+    transfer.deposit = deposit
+    transfer.save(update_fields=["status", "deposit"])
+    _settle_with_transfer(wallet, deposit, transfer, reviewer_id=reviewer_id)
     return transfer
 
 
@@ -457,7 +570,7 @@ def expire_card_transfer_deposits(now: datetime | None = None) -> int:
         channel=Deposit.Channel.AUTO, status=Deposit.Status.PENDING, expires_at__lt=cutoff
     ).update(
         status=Deposit.Status.REJECTED,
-        reject_reason="The transfer was not received in time.",
+        reject_reason=EXPIRED_REASON,
         reviewed_at=now,
         updated_at=now,
     )
