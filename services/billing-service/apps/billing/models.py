@@ -14,6 +14,16 @@ class TimestampedModel(models.Model):
         abstract = True
 
 
+def domain_price(name: str) -> Decimal:
+    """Yearly price of ``name`` from ``DOMAIN_TLD_PRICES``; ValueError when not sold."""
+    from django.conf import settings
+
+    tld = name.strip().lower().rstrip(".").rsplit(".", 1)[-1]
+    if "." not in name.strip(".") or tld not in settings.DOMAIN_TLD_PRICES:
+        raise ValueError(f".{tld} domains are not sold.")
+    return settings.DOMAIN_TLD_PRICES[tld]
+
+
 class ServiceType(models.TextChoices):
     HOSTING = "hosting", "Shared hosting"
     VPS = "vps", "VPS"
@@ -64,7 +74,13 @@ class Plan(TimestampedModel):
             periods.append(12)
         return periods
 
-    def price_for(self, period_months: int) -> Decimal:
+    def price_for(self, period_months: int, resource_ref: str = "") -> Decimal:
+        """Price of one billing period. A domain is priced by its TLD (yearly)."""
+        if self.service_type == ServiceType.DOMAIN and resource_ref:
+            return (domain_price(resource_ref) * period_months / 12).quantize(Decimal("0.01"))
+        return self._plan_price(period_months)
+
+    def _plan_price(self, period_months: int) -> Decimal:
         if period_months == self.period_months:
             return self.price
         if period_months == 12 and self.annual_price is not None:

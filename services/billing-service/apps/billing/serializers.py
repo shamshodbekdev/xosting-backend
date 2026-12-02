@@ -112,7 +112,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
 
     def get_amount(self, obj: Subscription) -> str | None:
         try:
-            return str(obj.plan.price_for(obj.period_months))
+            return str(obj.plan.price_for(obj.period_months, obj.resource_ref))
         except ValueError:
             return None
 

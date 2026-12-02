@@ -7,7 +7,7 @@ import dj_database_url
 from celery.schedules import crontab
 from xosting_shared.logger import django_logging_config
 
-from .env import env, env_bool, env_int, env_list
+from .env import env, env_bool, env_int, env_json, env_list
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SERVICE_NAME = "billing-service"
@@ -185,6 +185,17 @@ WALLET_RECEIPT_MAX_BYTES = env_int("WALLET_RECEIPT_MAX_MB", 5) * 1024 * 1024
 WALLET_FALLBACK_PROVIDER = env("WALLET_FALLBACK_PROVIDER", "checkout")
 # Deposit methods customers may use (Deposit.Method values), in display order. An
 # online method is offered only while its provider (or the fallback) is active.
+# Yearly price of a domain by TLD (UZS): registration, transfer and renewal. The same
+# TLD_PRICES variable prices availability answers in domain-service, so what a customer
+# is quoted is what the invoice says.
+DOMAIN_TLD_PRICES = {
+    str(tld).lower().lstrip("."): Decimal(str(price))
+    for tld, price in env_json(
+        "TLD_PRICES",
+        {"uz": "60000", "com": "165000", "net": "185000", "org": "175000", "io": "520000"},
+    ).items()
+}
+
 WALLET_DEPOSIT_METHODS = env_list("WALLET_DEPOSIT_METHODS", ["checkout", "humo"])
 
 # --- HUMO auto-confirmation (humo_auto_pay) -----------------------------------------

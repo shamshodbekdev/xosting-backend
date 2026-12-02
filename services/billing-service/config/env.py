@@ -24,6 +24,18 @@ def env_int(name: str, default: int) -> int:
     return int(env(name, str(default)))
 
 
+def env_json(name: str, default: object) -> object:
+    import json
+
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f"Environment variable {name} is not valid JSON") from exc
+
+
 def env_list(name: str, default: list[str]) -> list[str]:
     raw = os.environ.get(name)
     if not raw:

@@ -18,7 +18,16 @@ from django.utils import timezone
 
 from apps.core.events import publish_event
 
-from .models import Invoice, InvoiceLine, InvoiceSequence, Payment, Plan, Subscription
+from .models import (
+    Invoice,
+    InvoiceLine,
+    InvoiceSequence,
+    Payment,
+    Plan,
+    ServiceType,
+    Subscription,
+    domain_price,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +75,7 @@ def _issue_invoice(
     plan = subscription.plan
     months = subscription.period_months
     try:
-        price = plan.price_for(months)
+        price = plan.price_for(months, subscription.resource_ref)
     except ValueError as exc:
         raise BillingError(str(exc)) from exc
     invoice = Invoice.objects.create(
@@ -110,6 +119,13 @@ def subscribe(
     months = period_months or plan.period_months
     if months not in plan.billing_periods:
         raise BillingError(f"This plan cannot be billed every {months} month(s).")
+    if plan.service_type == ServiceType.DOMAIN:
+        if not resource_ref:
+            raise BillingError("A domain order needs the domain name.")
+        try:
+            domain_price(resource_ref)
+        except ValueError as exc:
+            raise BillingError(str(exc)) from exc
     now = timezone.now()
     subscription = Subscription.objects.create(
         user_id=user_id, plan=plan, period_months=months, resource_ref=resource_ref

@@ -116,6 +116,7 @@ services:
       WALLET_RECEIPT_MAX_MB: ${WALLET_RECEIPT_MAX_MB:-5}
       # Deposit methods customers may use, comma-separated (others stay hidden).
       WALLET_DEPOSIT_METHODS: ${WALLET_DEPOSIT_METHODS:-checkout,humo}
+      TLD_PRICES: ${TLD_PRICES:-}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
       GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-30}
       HUMO_CARDS: ${HUMO_CARDS:-}
@@ -187,6 +188,7 @@ services:
       <<: *common-env
       DATABASE_URL: postgresql+asyncpg://domain_user:${DOMAIN_DB_PASSWORD}@postgres:5432/domain_db
       RDAP_BASE_URL: ${RDAP_BASE_URL:-https://rdap.org}
+      TLD_PRICES: ${TLD_PRICES:-}
 
   support-service:
     <<: *python-service
