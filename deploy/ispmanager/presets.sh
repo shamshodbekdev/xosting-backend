@@ -4,7 +4,7 @@
 #
 # ISPmanager applies the limit_cl_* values to each user's LVE when the user is created
 # from a preset (check: lvectl list). Billing plan codes map to these preset names through
-# HOSTING_PLAN_PRESETS in .env; business99 is the internal staff plan and is not sold.
+# HOSTING_PLAN_PRESETS in .env; express is the internal staff plan and is not sold.
 #
 # Columns: preset  sites  mailboxes  databases  ftp  cron  cpu%  ramMB  ioKB/s  nproc  ep  backup
 # ("-" = unlimited; cpu 100 = one core; sites also limits DNS and mail domains)
@@ -33,5 +33,5 @@ start      1     1    1   1   2    10  256  1024  50    10  off
 business   5     10   5   5   10   25  512  2048  100   20  on
 premium    20    50   20  20  30   50  1024 4096  150   30  on
 ultimate   -     -    -   -   -    75  2048 8192  200   50  on
-business99 -     -    -   -   -    400 4096 32768 400   100 on
+express    -     -    -   -   -    400 4096 32768 400   100 on
 PLANS

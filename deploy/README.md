@@ -194,7 +194,7 @@ Also ask the VPS provider to set the PTR (reverse DNS) of 82.23.250.213 to `isp.
 
 [`deploy/ispmanager/presets.sh`](ispmanager/presets.sh) creates the presets; ISPmanager
 applies the LVE limits to each user it creates from a preset. `HOSTING_PLAN_PRESETS` maps
-billing plans to presets (`hosting-start` → `start`, …). `business99` is not sold.
+billing plans to presets (`hosting-start` → `start`, …). `express` is the internal staff plan and is not sold.
 
 | Preset | Sites / DNS / mail domains | Mailboxes | DBs | CPU (SPEED) | RAM (PMEM) | IO | NPROC | EP |
 |---|---|---|---|---|---|---|---|---|
@@ -202,7 +202,7 @@ billing plans to presets (`hosting-start` → `start`, …). `business99` is not
 | business | 5 | 10 | 5 | 25 % | 512 MB | 2 MB/s | 100 | 20 |
 | premium | 20 | 50 | 20 | 50 % | 1 GB | 4 MB/s | 150 | 30 |
 | ultimate | unlimited | unlimited | unlimited | 75 % | 2 GB | 8 MB/s | 200 | 50 |
-| business99 (staff) | unlimited | unlimited | unlimited | 400 % (4 cores) | 4 GB | 32 MB/s | 400 | 100 |
+| express (staff) | unlimited | unlimited | unlimited | 400 % (4 cores) | 4 GB | 32 MB/s | 400 | 100 |
 
 Every preset has CageFS, SSL, shell (inside CageFS), Git, Composer, PHP (LSAPI, default
 8.4; 5.6/7.4/8.1/8.2/8.3 available), Node.js (default 22) and Python (default 3.12;
@@ -213,7 +213,7 @@ Runtimes available to customers:
 | | |
 |---|---|
 | PHP | alt-php 5.6, 7.4, 8.1–8.4 via LSAPI. `pdo`, `mysqli`, `pdo_mysql`, `pgsql`, `pdo_pgsql`, `igbinary`, `redis` enabled for 8.2–8.4 |
-| MySQL | 8.0 (CloudLinux MySQL Governor), local only |
+| MySQL | 8.0, local only. MySQL Governor is installed but **disabled** (`service db_governor restart` to enable per-user MySQL limits) |
 | PostgreSQL | 13 through ISPmanager, local only: 5432 is dropped by the firewall rule "PostgreSQL: local only" except from the server's own addresses. PostgreSQL 13 is past upstream EOL: plan an upgrade |
 | Node.js | 22 (`node`, `npm` inside CageFS), ISPmanager Node.js sites |
 | Python | 3.10–3.14 |
@@ -238,7 +238,7 @@ preset (5/15/40/100 GB) and re-run the users' quota sync in ISPmanager.
 | Updates | `dnf-automatic.timer` installs security updates daily |
 | Users | `deploy` (wheel, docker) for key-based logins (root's keys copied), password locked |
 | Containers | Services run as non-root; front-ends and pdns-sync have read-only root filesystems, `no-new-privileges`, all capabilities dropped |
-| Customers | CageFS for every preset, LVE limits, MySQL Governor, PHP per-user via LSAPI |
+| Customers | CageFS for every preset, LVE limits, PHP per-user via LSAPI (MySQL Governor installed but disabled) |
 | SELinux | Disabled (as installed by CloudLinux/ISPmanager) |
 
 ## Backups
