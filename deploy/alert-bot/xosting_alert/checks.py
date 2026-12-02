@@ -193,11 +193,14 @@ def dnsbl_answer(answer: str) -> str:
     return "listed"
 
 
-def cert_limits(not_before: float, not_after: float, warn_days: float, crit_days: float):
-    """Warn/critical thresholds in seconds; short-lived certificates (e.g. Let's Encrypt
-    6-day IP certificates) are judged by their lifetime instead of a fixed 14 days."""
-    lifetime = max(not_after - not_before, 0)
-    return min(warn_days * 86400, lifetime / 3), min(crit_days * 86400, lifetime / 6)
+def cert_severity(seconds_left: float, warn_days: float, crit_days: float) -> str | None:
+    """Same rule for every certificate (web, panel, mail): critical below ``crit_days``
+    (10), warning below ``warn_days`` (14)."""
+    if seconds_left < crit_days * 86400:
+        return "critical"
+    if seconds_left < warn_days * 86400:
+        return "warning"
+    return None
 
 
 def parse_docker_ps(text: str) -> dict[str, dict]:
@@ -420,11 +423,9 @@ def check_tls(ctx: Context) -> list[Finding]:
                                                f"<i>{esc(str(exc)[:200])}</i>", need=2))
             continue
         left = r["not_after"] - ctx.now
-        warn, crit = cert_limits(r["not_before"], r["not_after"], cfg.cert_warn_days,
-                                 cfg.cert_crit_days)
         expires = datetime.fromtimestamp(r["not_after"], timezone.utc).strftime("%Y-%m-%d")
-        if left <= crit or left <= warn:
-            sev = "critical" if left <= crit else "warning"
+        sev = cert_severity(left, cfg.cert_warn_days, cfg.cert_crit_days)
+        if sev:
             what = "muddati tugagan" if left <= 0 else f"{left / 86400:.1f} kunda tugaydi"
             out.append(Finding(f"{ep}:expiry", sev, f"🔐 SSL sertifikat {what}: "
                                                     f"<code>{esc(ep)}</code> ({expires})"))

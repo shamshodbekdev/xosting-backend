@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep Let's Encrypt certificates live on Exim, Dovecot and the ISPmanager panel
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/xosting-mail-cert
+ExecStart=/usr/local/sbin/xosting-panel-cert

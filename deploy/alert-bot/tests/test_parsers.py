@@ -85,13 +85,14 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(checks.dnsbl_answer("127.255.255.254\n"), "error")  # Spamhaus refusal
         self.assertEqual(checks.dnsbl_answer("8.8.8.8\n"), "error")
 
-    def test_cert_limits(self):
+    def test_cert_severity_under_10_days_is_critical(self):
         day = 86400
-        warn, crit = checks.cert_limits(0, 90 * day, 14, 3)        # 90-day certificate
-        self.assertEqual((warn, crit), (14 * day, 3 * day))
-        warn, crit = checks.cert_limits(0, 6.67 * day, 14, 3)      # 6-day Let's Encrypt
-        self.assertAlmostEqual(warn / day, 6.67 / 3)
-        self.assertAlmostEqual(crit / day, 6.67 / 6)
+        self.assertIsNone(checks.cert_severity(30 * day, 14, 10))
+        self.assertIsNone(checks.cert_severity(14 * day, 14, 10))
+        self.assertEqual(checks.cert_severity(13.9 * day, 14, 10), "warning")
+        self.assertEqual(checks.cert_severity(10 * day, 14, 10), "warning")
+        self.assertEqual(checks.cert_severity(9.9 * day, 14, 10), "critical")
+        self.assertEqual(checks.cert_severity(-1, 14, 10), "critical")  # expired
 
     def test_docker_ps(self):
         lines = [json.dumps({"Names": "xosting-api-1", "State": "running",

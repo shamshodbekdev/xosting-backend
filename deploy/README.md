@@ -99,7 +99,6 @@ All commands run from `/var/www/xosting-backend` as root.
 | TON wallet | `NEXT_PUBLIC_TON_WALLET` | **Placeholder** address |
 | Mail DNS at the registrar (Spaceship) | `mail` A, MX, SPF, DKIM, DMARC: see [Mail](#mail) | Not published: outgoing mail is likely to be marked as spam |
 | Disk quotas | see [Disk quotas](#disk-quotas) | **Not enforced yet**: one-shot quota boot prepared, then make permanent and set `limit_quota` |
-| ISPmanager panel certificate | ISPmanager, Settings → panel SSL for `isp.xosting.net` | Self-signed: browsers warn on :1500 |
 | Payment providers | billing Django admin `https://api.xosting.net/api/v1/billing/admin/` | All disabled |
 | HUMO auto-confirm, Telegram | `HUMO_*`, `TELEGRAM_*` (see main README) | Off |
 | Off-host backups | see [Backups](#backups) | Same disk only |
@@ -128,18 +127,61 @@ files. Rules the config follows so ISPmanager keeps working:
 ## TLS
 
 Let's Encrypt certificates from **certbot in webroot mode** (`/var/www/letsencrypt`,
-served by `snippets/xosting-acme.conf` in our server blocks only, account
-`shamshodbekdev@gmail.com`): `xosting.net` (+www), `auth.`, `my.`, `admin.`, `api.`, and
-`isp.xosting.net`. ISPmanager's own Let's Encrypt module is untouched: it serves its
-challenges from `/usr/local/mgr5/www/letsencrypt` for the domains it owns, and none of
-these names belong to an ISPmanager site.
+served by `snippets/xosting-acme.conf`, account `shamshodbekdev@gmail.com`):
+`xosting.net` (+www), `auth.`, `my.`, `admin.`, `api.`, and `isp.xosting.net` (for mail).
+ISPmanager's own Let's Encrypt (acme.sh) issues the panel's certificates; none of these
+names belong to an ISPmanager site.
 
-`certbot-renew.timer` renews them. Deploy hooks in `/etc/letsencrypt/renewal-hooks/deploy/`:
-`reload-nginx.sh`, and `install-exim-cert.sh`
-([`deploy/letsencrypt/install-exim-cert.sh`](letsencrypt/install-exim-cert.sh)), which
-copies the `isp.xosting.net` certificate to `/etc/exim/ssl/isp.xosting.net.{crt,key}`.
-Exim picks its certificate by SNI, so SMTP clients that connect as `isp.xosting.net`
-see a valid certificate. Check with `certbot certificates` and `certbot renew --dry-run`.
+Mail and the panel use the same name, `isp.xosting.net`, and every port presents a
+publicly trusted certificate (checked with and without SNI):
+
+| Service | Ports | Certificate | Renewed by |
+|---|---|---|---|
+| nginx: xosting.net, www, auth., my., admin., api. | 443 | certbot, one per name | `certbot-renew.timer` (twice a day) |
+| ISPmanager panel (ihttpd) | 1500 | ISPmanager's built-in **Panel settings → Control panel address → Certificates → Let's Encrypt** for `isp.xosting.net` (`/usr/local/mgr5/etc/ihttpd_lets.{crt,key}`, `sni` block in `ihttpd.conf`) | ISPmanager's acme.sh (cron `acmesh.certs.update`, 03:25 UTC) |
+| ISPmanager panel by bare IP | 1500 | ISPmanager's ~7-day Let's Encrypt IP certificate (`etc/manager.crt`) | ISPmanager's acme.sh |
+| Exim | 465 (TLS), 587 and 25 (STARTTLS) | certbot `isp.xosting.net`, copied into `/etc/exim/ssl/exim.{crt,key}` (default for any SNI) and `isp.xosting.net.{crt,key}` | certbot + deploy hook |
+| Dovecot | 993, 995 (TLS), 143, 110 (STARTTLS) | same files (`ssl_cert = </etc/exim/ssl/exim.crt` in ISPmanager's `10-ssl.conf`) | certbot + deploy hook |
+
+The two panel certificates live in separate files and `sni` blocks, so the IP
+certificate's renewal never touches the `isp.xosting.net` one (tested on 2026-12-02 by
+forcing a renewal of the IP certificate: the `isp.xosting.net` files and `ihttpd.conf`
+stayed byte-identical). ISPmanager's self-signed originals are kept as
+`/etc/exim/ssl/exim.{crt,key}.ispmanager-orig`; no ISPmanager configuration file was
+edited for mail.
+
+**ACME challenges.** `snippets/xosting-acme.conf` answers `/.well-known/acme-challenge/`
+for all our names from certbot's webroot `/var/www/letsencrypt` and, if the file is not
+there, from ISPmanager's `/usr/local/mgr5/www/letsencrypt`, so both clients validate
+through nginx. (ISPmanager's acme pre-hook also tries to start its own server on port 80;
+it cannot, nginx holds the port, and that is harmless: "already in use" in its log.)
+
+**Renewal automation** ([`deploy/letsencrypt`](letsencrypt), installed by
+`deploy/letsencrypt/install.sh`, idempotent):
+
+* `/etc/letsencrypt/renewal-hooks/deploy/xosting-deploy-hook.sh` runs after every renewed
+  certificate: `nginx -t` and reload nginx; for `isp.xosting.net` also
+  `/usr/local/sbin/xosting-mail-cert --reload` (installs it for Exim and Dovecot after
+  checking that key and certificate match, then reloads both).
+* `xosting-cert-sync.timer` (daily 23:15 UTC = 04:15 Tashkent, after ISPmanager's renewal
+  cron) runs `xosting-mail-cert` (re-installs and reloads only if the files differ, e.g.
+  if ISPmanager rewrote `exim.crt`) and `/usr/local/sbin/xosting-panel-cert`: if the
+  certificate ihttpd serves for `isp.xosting.net` differs from `ihttpd_lets.crt` (renewed
+  on disk but not loaded), it restarts ihttpd. The panel is therefore not restarted by
+  certbot: certbot never renews the panel's certificate.
+* Everything is logged to `/var/log/xosting-cert-deploy.log`.
+
+Check:
+
+```bash
+deploy/letsencrypt/check-tls.sh             # every port, with/without SNI: verify, issuer, expiry (exit 1 if bad or < 10 days)
+certbot certificates
+certbot renew --dry-run --run-deploy-hooks  # staging renewal of all six, runs the deploy hook (~6 min)
+systemctl list-timers certbot-renew.timer xosting-cert-sync.timer
+/usr/local/mgr5/sbin/mgrctl -m core ihttpd.certs elid=82.23.250.213   # panel certificates
+```
+
+The alert bot checks every certificate hourly (critical under 10 days).
 
 TLS 1.2/1.3 only, HSTS, unknown hosts and bare-IP HTTPS closed with 444, `/metrics` not
 exposed. No OCSP stapling: Let's Encrypt certificates no longer carry an OCSP URL.
@@ -433,7 +475,7 @@ are one-off messages. A daily summary is sent at **09:00 Asia/Tashkent**.
 | 1 min | RAM (used = total − available), 5-min load per CPU | 90/95%; load 2×/4× CPUs, 3 min in a row |
 | 1 min | systemd units: nginx httpd mysqld postgresql pdns exim dovecot ihttpd (ISPmanager) db_governor fail2ban docker xosting | critical, 2 min in a row |
 | 1 min | The 17 `xosting` containers: missing, not running, unhealthy (skipped while Docker itself is down) | critical, 2 min in a row |
-| 1 min | HTTPS: xosting.net, auth., my., admin., api.xosting.net/healthz, panel `https://82.23.250.213:1500` | critical on status ≥ 500 or no answer, 2 min in a row |
+| 1 min | HTTPS: xosting.net, auth., my., admin., api.xosting.net/healthz, panel `https://isp.xosting.net:1500` (strict TLS) | critical on status ≥ 500 or no answer, 2 min in a row |
 | 1 min | Every successful SSH login (user, IP, method) from journald | event |
 | 1 min | New UID 0 user; changed `authorized_keys` of root, UID-0 and wheel users (added/removed key fingerprints); changed `sshd_config` / `sshd_config.d` (with `sshd -t` result) | 🚨 event |
 | 1 min | `f2b-sshd` iptables chain missing → `systemctl restart fail2ban` (at most every 10 min), report whether it came back | event; critical if not restored |
@@ -442,7 +484,7 @@ are one-off messages. A daily summary is sent at **09:00 Asia/Tashkent**.
 | 5 min | Disk quotas: enabled on `/`, permanent in the default boot entry, accounts ≥ 90% of their quota | critical if off; warning if not permanent / near quota |
 | 5 min | Accounts with ≥ 100 LVE faults in the last hour, 3 checks in a row | warning |
 | 5 min | Newest backup in `/var/backups/xosting` older than 26 h; last `xosting-backup.service` run failed | critical |
-| 1 h | TLS certificates of the six HTTPS endpoints and mail (`isp.xosting.net` 993, 587 STARTTLS): expiry, trust | warning < 14 d, critical < 3 d; untrusted: warning |
+| 1 h | TLS certificates: xosting.net, www, auth., my., admin., api., panel `isp.xosting.net:1500`, mail `isp.xosting.net` 993, 995, 465, 587 (STARTTLS): expiry, trust | **critical under 10 days left**, warning under 14; untrusted: warning |
 | 1 h | Server IP on DNS blacklists | warning per list |
 | 6 h | ISPmanager license expiry (`licctl info ispmgr`), CloudLinux license (`cldetect --check-license`, token renewal), xosting.net expiry (RDAP) | warning < 14 d, critical < 3 d |
 
@@ -451,9 +493,10 @@ Notes on the checks:
 * **Reboots.** On shutdown the bot records a clean stop only when systemd is shutting the
   whole system down. A new boot without that marker (power loss, kernel panic, provider
   reset) is reported as an unexpected reboot; both kinds report whether disk quotas came up.
-* **Short-lived certificates.** The panel's Let's Encrypt certificate for the IP address
-  lives about 6.7 days and ISPmanager renews it itself, so for certificates shorter than
-  six weeks the thresholds are a third (warning) and a sixth (critical) of the lifetime.
+* **Certificates.** The same rule for web, panel and mail: under 10 days left is
+  critical (repeated every 30 minutes), under 14 days a warning. The panel is checked by
+  name; its ~7-day IP certificate (bare-IP access only) is not monitored, since it would
+  always be under 10 days.
 * **Mail certificates** are checked as `isp.xosting.net`: `xosting.net` has no MX record
   yet, and Exim chooses its certificate by SNI name.
 * **Blacklists.** Each list is first asked for its test entry (`127.0.0.2`) and skipped if

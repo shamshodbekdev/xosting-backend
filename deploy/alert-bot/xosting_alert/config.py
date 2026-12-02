@@ -38,7 +38,7 @@ class Config:
     exim_queue_crit: int = 500
     exim_spike: int = 50
     cert_warn_days: float = 14
-    cert_crit_days: float = 3
+    cert_crit_days: float = 10
     expiry_warn_days: float = 14
     expiry_crit_days: float = 3
     backup_max_age_hours: float = 26

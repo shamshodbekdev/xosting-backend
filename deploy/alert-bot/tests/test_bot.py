@@ -245,6 +245,19 @@ class CheckFunctionsTest(unittest.TestCase):
         keys = [f.key for f in checks.check_quota(self.ctx(run))]
         self.assertEqual(keys, ["not-permanent", "user:alice"])
 
+    def test_tls_any_endpoint_under_10_days_is_critical(self):
+        now, day = 1_800_000_000.0, 86400
+        left = {"web:443": 9 * day, "isp:1500": 12 * day, "isp:993": 60 * day,
+                "isp:587:smtp": 5 * day}
+        probes = {ep: {"not_before": now - 80 * day, "not_after": now + secs,
+                       "verify_error": None} for ep, secs in left.items()}
+        probes["isp:993"]["verify_error"] = "self-signed certificate"
+        with mock.patch.object(checks, "tls_probe", lambda ep, run: probes[ep]):
+            findings = checks.check_tls(self.ctx(fake_run({}), tls_endpoints=list(left)))
+        got = {f.key: f.severity for f in findings}
+        self.assertEqual(got, {"web:443:expiry": "critical", "isp:1500:expiry": "warning",
+                               "isp:587:smtp:expiry": "critical", "isp:993:trust": "warning"})
+
     def test_dnsbl_skips_unusable_lists(self):
         def dig(cmd):
             name = cmd[-2]

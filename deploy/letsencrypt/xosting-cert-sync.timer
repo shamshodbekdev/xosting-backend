@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily certificate sync for mail and the panel (04:15 Asia/Tashkent)
+
+[Timer]
+# after ISPmanager's acme.sh renewal cron (03:25 UTC), at night in Tashkent
+OnCalendar=*-*-* 23:15:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
