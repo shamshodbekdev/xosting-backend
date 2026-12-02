@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# ISPmanager plugin handler for func=xosting.apply_limits (elid=<account>).
+#
+# clear=yes: remove it instead, right before user.delete (ISPmanager leaves user quotas of
+# deleted accounts behind, and the next account with that UID would inherit them).
+#
+# Called by hosting-service right after it creates an account: applies the per-plan inode
+# limit that ISPmanager presets cannot express (deploy/ispmanager/inode-limits.sh, which
+# reads the account's preset from the panel and the limit from plans.tsv). Disk space is
+# already enforced by the preset itself. xosting-inode-limits.timer repairs any drift.
+#
+# Runs as root inside ISPmanager (installed by deploy/ispmanager/install-plugin.sh as
+# /usr/local/mgr5/addon/xosting_apply_limits). Admin callers only.
+# The environment holds the caller's credentials (PARAM_authinfo): never log it.
+set -uo pipefail
+LOG=/var/log/xosting-inode-limits.log
+SCRIPT=/var/www/xosting-backend/deploy/ispmanager/inode-limits.sh
+
+xml_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
+log() { printf '%s [%s] %s\n' "$(date -u +%FT%TZ)" "${AUTH_USER:-?}" "$*" >> "$LOG"; }
+fail() {  # fail <ISPmanager error type> <message>
+  log "apply_limits refused account=${account:-?}: $2"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<doc><error type="%s"><msg>%s</msg></error></doc>\n' \
+    "$1" "$(printf '%s' "$2" | xml_escape)"
+  exit 0
+}
+
+[ "${AUTH_LEVEL:-0}" -ge 30 ] || fail access "xosting.apply_limits is for administrators only"
+account="${PARAM_elid:-}"
+[[ "$account" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || fail value "invalid account name"
+if [ "${PARAM_clear:-}" = yes ]; then  # right before user.delete (hosting-service terminate)
+  out="$("$SCRIPT" --clear "$account" 2>&1)" || fail exists "inode limit not cleared: $out"
+  log "apply_limits account=$account: $out"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<doc><ok/><account>%s</account><inodes>0</inodes></doc>\n' "$account"
+  exit 0
+fi
+out="$("$SCRIPT" "$account" 2>&1)" || fail exists "inode limit not applied: $out"
+log "apply_limits account=$account: ${out:-already correct}"
+uid="$(id -u "$account")"
+inodes="$(xfs_quota -x -c "report -u -i -n -N" / | awk -v id="#$uid" '$1==id {print $4; exit}')"
+printf '<?xml version="1.0" encoding="UTF-8"?>\n<doc><ok/><account>%s</account><inodes>%s</inodes></doc>\n' \
+  "$account" "${inodes:-0}"

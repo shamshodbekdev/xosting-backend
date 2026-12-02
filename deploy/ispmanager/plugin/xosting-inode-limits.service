@@ -1,0 +1,7 @@
+[Unit]
+Description=xosting.net: apply per-plan inode limits to hosting accounts
+After=ihttpd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '/var/www/xosting-backend/deploy/ispmanager/inode-limits.sh >> /var/log/xosting-inode-limits.log 2>&1'

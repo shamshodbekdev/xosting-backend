@@ -26,7 +26,7 @@ async def test_staff_creates_account_which_is_provisioned(
     body = response.json()
     assert body["account"]["domain"] == "example.uz"
     assert len(body["initial_password"]) == 20
-    assert ispmanager.funcs() == ["user.edit", "webdomain.edit"]
+    assert ispmanager.funcs() == ["user.edit", "webdomain.edit", "xosting.apply_limits"]
     # The password travels in the POST body, never in the URL.
     assert all("authinfo" in call for call in ispmanager.calls)
 
@@ -112,8 +112,13 @@ def test_terminate_releases_mysql_before_deleting(client, staff_headers, custome
     response = client.delete(f"{URL}/{account_id}", headers=staff_headers)
 
     assert response.json()["status"] == "terminated"
-    assert ispmanager.funcs()[-2:] == ["xosting.release_mysql", "user.delete"]
-    assert ispmanager.calls[-2]["elid"] == ispmanager.calls[-1]["elid"] == username
+    assert ispmanager.funcs()[-3:] == [
+        "xosting.release_mysql",
+        "xosting.apply_limits",
+        "user.delete",
+    ]
+    assert {c["elid"] for c in ispmanager.calls[-3:]} == {username}
+    assert ispmanager.calls[-2]["clear"] == "yes"
 
 
 def test_terminate_still_deletes_when_release_fails(client, staff_headers, customer_id, ispmanager):
@@ -128,7 +133,24 @@ def test_terminate_still_deletes_when_release_fails(client, staff_headers, custo
 
     assert response.status_code == 200
     assert response.json()["status"] == "terminated"
-    assert ispmanager.funcs()[-2:] == ["xosting.release_mysql", "user.delete"]
+    assert ispmanager.funcs()[-3:] == [
+        "xosting.release_mysql",
+        "xosting.apply_limits",
+        "user.delete",
+    ]
+    assert ispmanager.users == {}
+
+
+def test_terminate_still_deletes_when_clearing_limits_fails(
+    client, staff_headers, customer_id, ispmanager
+):
+    account_id = _create(client, staff_headers, customer_id).json()["account"]["id"]
+    ispmanager.limits_error = {"$type": "exists", "msg": {"$": "inode limit not cleared"}}
+
+    response = client.delete(f"{URL}/{account_id}", headers=staff_headers)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "terminated"
     assert ispmanager.users == {}
 
 

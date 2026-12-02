@@ -85,6 +85,18 @@ async def provision_account(state: Any, account_id: uuid.UUID, password: str) ->
             )
             return
 
+        try:
+            inodes = await client.apply_limits(account.panel_username)
+            logger.info(
+                "inode limit applied",
+                extra={"account_id": str(account_id), "inodes": inodes},
+            )
+        except ISPManagerError as exc:  # xosting-inode-limits.timer applies it within 15 min
+            logger.warning(
+                "inode limit not applied",
+                extra={"account_id": str(account_id), "error": str(exc)},
+            )
+
         account.status = AccountStatus.ACTIVE
         account.last_error = None
         account.provisioned_at = utcnow()

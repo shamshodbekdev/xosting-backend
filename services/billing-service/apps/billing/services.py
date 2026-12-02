@@ -201,6 +201,7 @@ def _apply_paid_period(invoice: Invoice, now: datetime) -> None:
         "subscription_id": str(subscription.id),
         "plan_code": plan.code,
         "service_type": plan.service_type,
+        "resource_ref": subscription.resource_ref,  # hosting: the domain to host
         "current_period_end": subscription.current_period_end.isoformat(),
     }
     if not was_provisioned:

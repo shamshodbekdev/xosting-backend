@@ -71,6 +71,39 @@ def test_payment_activates_subscription_and_is_idempotent(
     assert event_types(fake_redis) == ["invoice.created", "invoice.paid", "subscription.activated"]
 
 
+def test_activation_event_carries_what_hosting_needs(
+    customer_client, staff_client, plan, fake_redis
+):
+    """hosting-service creates the account from this event alone (domain = resource_ref)."""
+    import json
+
+    from django.conf import settings
+
+    customer_client.post(
+        "/api/v1/billing/subscriptions",
+        {"plan_code": "hosting-start", "resource_ref": "shop.example.uz"},
+        format="json",
+    )
+    invoice = Invoice.objects.get()
+    staff_client.post(
+        f"/api/v1/billing/invoices/{invoice.id}/pay",
+        {"amount": "29000.00", "provider": "manual"},
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="k1",
+    )
+    [activated] = [
+        fields
+        for _, fields in fake_redis.xrange(settings.EVENTS_STREAM)
+        if fields[b"type"] == b"subscription.activated"
+    ]
+    payload = json.loads(activated[b"payload"])
+    assert activated[b"user_id"].decode() == str(invoice.user_id)
+    assert payload["plan_code"] == "hosting-start"
+    assert payload["service_type"] == "hosting"
+    assert payload["resource_ref"] == "shop.example.uz"
+    assert payload["subscription_id"] == str(Subscription.objects.get().id)
+
+
 def test_payment_rejects_wrong_amount_and_paid_invoice(customer_client, staff_client, plan):
     _subscribe(customer_client)
     invoice = Invoice.objects.get()

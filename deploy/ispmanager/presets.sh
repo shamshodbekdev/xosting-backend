@@ -6,19 +6,21 @@
 # from a preset (check: lvectl list). Billing plan codes map to these preset names through
 # HOSTING_PLAN_PRESETS in .env; express is the internal staff plan and is not sold.
 #
-# Columns: preset  sites  mailboxes  databases  ftp  cron  cpu%  ramMB  ioKB/s  nproc  ep  backup
-# ("-" = unlimited; cpu 100 = one core; sites also limits DNS and mail domains)
+# Plans come from deploy/ispmanager/plans.tsv (columns documented there). Inode limits are
+# not an ISPmanager preset field: deploy/ispmanager/inode-limits.sh applies them per account.
 set -euo pipefail
 M=/usr/local/mgr5/sbin/mgrctl
 existing=" $($M -m ispmgr preset | sed -n 's/.*name=\([^ ]*\).*/\1/p' | tr '\n' ' ') "
 u() { [ "$1" = "-" ] && echo "" || echo "$1"; }
-while read -r name sites mails dbs ftp cron cpu pmem io nproc ep backup; do
+PLANS="$(dirname "${BASH_SOURCE[0]}")/plans.tsv"
+while read -r name sites mails dbs ftp cron cpu pmem io nproc ep backup disk _inodes; do
   [ -z "$name" ] || [ "${name#\#}" != "$name" ] && continue
   elid=(); [[ "$existing" == *" $name "* ]] && elid=(elid="$name")
   $M -m ispmgr preset.edit sok=ok "${elid[@]}" name="$name" \
     limit_webdomains="$(u "$sites")" limit_domains="$(u "$sites")" limit_emaildomains="$(u "$sites")" \
     limit_emails="$(u "$mails")" limit_db="$(u "$dbs")" limit_db_users="$(u "$dbs")" \
     limit_ftp_users="$(u "$ftp")" limit_scheduler="$(u "$cron")" \
+    limit_quota="$( [ "$disk" = - ] && echo "" || echo $((disk * 1024)) )" \
     limit_cl_cpu="$cpu" limit_cl_pmem="$pmem" limit_cl_io="$io" limit_cl_nproc="$nproc" \
     limit_cl_maxentryprocs="$ep" limit_cl_cagefs=on \
     limit_ssl=on limit_cgi=on limit_shell=on limit_git=on limit_phpcomposer=on \
@@ -27,11 +29,4 @@ while read -r name sites mails dbs ftp cron cpu pmem io nproc ep backup; do
     limit_python=on limit_python_version=3.12 \
     backup="$backup" comment="xosting.net plan: $name" >/dev/null
   echo "preset $name: ok"
-done <<'PLANS'
-# preset   sites mail dbs ftp cron cpu ram  io    nproc ep  backup
-start      1     1    1   1   2    10  256  1024  50    10  off
-business   5     10   5   5   10   25  512  2048  100   20  on
-premium    20    50   20  20  30   50  1024 4096  150   30  on
-ultimate   -     -    -   -   -    75  2048 8192  200   50  on
-express    -     -    -   -   -    400 4096 32768 400   100 on
-PLANS
+done < "$PLANS"

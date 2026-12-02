@@ -3,8 +3,11 @@
 Hosting ``features`` use one vocabulary that every front-end understands
 (``null`` = unlimited)::
 
-    disk_gb, bandwidth_gb, sites, mailboxes, databases, cpu_percent, ram_mb,
+    disk_gb, bandwidth_gb, sites, mailboxes, databases, cpu_percent, ram_mb, inodes,
     ssl, free_domain, backup, litespeed, priority_support
+
+The limits must match the ISPmanager presets and CloudLinux limits in
+deploy/ispmanager/plans.tsv (deploy/ispmanager/check-plans.sh compares them live).
 """
 
 from decimal import Decimal
@@ -49,6 +52,7 @@ DEFAULT_PLANS = [
         "9600",
         1,
         disk_gb=5,
+        inodes=100_000,
         sites=1,
         mailboxes=1,
         databases=1,
@@ -66,6 +70,7 @@ DEFAULT_PLANS = [
         2,
         popular=True,
         disk_gb=15,
+        inodes=250_000,
         sites=5,
         mailboxes=10,
         databases=5,
@@ -82,6 +87,7 @@ DEFAULT_PLANS = [
         "47200",
         3,
         disk_gb=40,
+        inodes=500_000,
         sites=20,
         mailboxes=50,
         databases=20,
@@ -98,6 +104,7 @@ DEFAULT_PLANS = [
         "79200",
         4,
         disk_gb=100,
+        inodes=1_000_000,
         sites=None,
         mailboxes=None,
         databases=None,

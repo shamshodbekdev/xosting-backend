@@ -26,6 +26,8 @@ class FakeISPManager:
         self.fail_with: dict | None = None
         # error doc returned by func=xosting.release_mysql only (None = success)
         self.release_error: dict | None = None
+        # error doc returned by func=xosting.apply_limits only (None = success)
+        self.limits_error: dict | None = None
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         params = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
@@ -43,6 +45,12 @@ class FakeISPManager:
             self.users[params["elid"]]["active"] = True
         elif func == "user.delete":
             self.users.pop(params["elid"], None)
+        elif func == "xosting.apply_limits":
+            if self.limits_error:
+                return httpx.Response(200, json={"doc": {"error": self.limits_error}})
+            applied = params.get("clear") != "yes"
+            self.users.get(params["elid"], {})["limits_applied"] = applied
+            return httpx.Response(200, json={"doc": {"ok": {}, "inodes": {"$": "100000"}}})
         elif func == "xosting.release_mysql":
             if self.release_error:
                 return httpx.Response(200, json={"doc": {"error": self.release_error}})
@@ -99,6 +107,7 @@ def client(tmp_path, ispmanager, redis_client) -> Iterator[TestClient]:
         ispmanager_url="https://panel.test:1500",
         ispmanager_username="root",
         ispmanager_password="secret",
+        billing_consumer_enabled=False,  # tests drive BillingEventConsumer directly
     )
     isp_client = ISPManagerClient(
         settings.ispmanager_url, "root", "secret", transport=httpx.MockTransport(ispmanager.handler)

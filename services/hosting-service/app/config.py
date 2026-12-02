@@ -18,6 +18,9 @@ class Settings(BaseSettings):
 
     redis_url: str = "redis://localhost:6379/0"
     events_stream: str = "xosting.events"
+    billing_consumer_enabled: bool = Field(
+        True, description="Create/suspend/resume/terminate accounts from billing events."
+    )
 
     jwt_secret: str
     jwt_issuer: str = "xosting-auth"

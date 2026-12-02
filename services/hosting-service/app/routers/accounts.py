@@ -9,9 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from xosting_shared.security import Principal
 from xosting_shared.security.fastapi import get_current_principal, require_staff
 
-from ..db import get_session, utcnow
+from .. import lifecycle
+from ..db import get_session
 from ..events import emit
-from ..ispmanager import ISPManagerClient, ISPManagerError
+from ..ispmanager import ISPManagerError
 from ..models import AccountStatus, HostingAccount
 from ..provisioning import generate_password, generate_username, provision_account
 from ..schemas import AccountCreate, AccountCreated, AccountOut, Page, PasswordReset
@@ -135,64 +136,16 @@ async def reset_password(
     return PasswordReset(password=password, panel_url=client.panel_url)
 
 
-async def _release_mysql(client: ISPManagerClient, username: str) -> None:
-    """Best effort before ``user.delete``: free the account's MySQL connections.
-
-    While MySQL Governor holds an account's queries in the account's LVE, ISPmanager's
-    ``user.delete`` blocks until they finish, our call times out and the panel deletes
-    the account later while we still show it as active. A failure here (for example a
-    panel without the xosting.net plugin) is logged, and the delete is still attempted.
-    """
-    try:
-        result = await client.release_mysql(username)
-    except ISPManagerError as exc:
-        logger.warning(
-            "could not release MySQL connections before terminate",
-            extra={"panel_username": username, "detail": str(exc)},
-        )
-        return
-    logger.info(
-        "released MySQL connections before terminate",
-        extra={"panel_username": username, **result},
-    )
-
-
 async def _transition(
-    request: Request,
-    session: AsyncSession,
-    account: HostingAccount,
-    *,
-    allowed_from: set[AccountStatus],
-    target: AccountStatus,
-    action: str,
-) -> HostingAccount:
-    if account.status not in allowed_from:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, f"Cannot {action} a {account.status} account."
-        )
-    client = request.app.state.ispmanager
-    if target == AccountStatus.TERMINATED:
-        await _release_mysql(client, account.panel_username)
-    operation = {
-        AccountStatus.SUSPENDED: client.suspend_user,
-        AccountStatus.ACTIVE: client.resume_user,
-        AccountStatus.TERMINATED: client.delete_user,
-    }[target]
+    request: Request, session: AsyncSession, account: HostingAccount, target: AccountStatus
+) -> AccountOut:
     try:
-        await operation(account.panel_username)
+        account = await lifecycle.transition(request.app.state, session, account, target)
+    except lifecycle.InvalidTransition as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except ISPManagerError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Control panel error: {exc}") from exc
-
-    account.status = target
-    account.suspended_at = utcnow() if target == AccountStatus.SUSPENDED else None
-    await session.commit()
-    await emit(
-        request,
-        f"hosting.account.{target.value}",
-        user_id=str(account.user_id),
-        payload={"account_id": str(account.id), "domain": account.domain},
-    )
-    return account
+    return AccountOut.model_validate(account)
 
 
 @router.post("/{account_id}/suspend", response_model=AccountOut)
@@ -200,16 +153,7 @@ async def suspend_account(
     account_id: uuid.UUID, request: Request, session: Session, staff: Staff
 ) -> AccountOut:
     account = await _get_account(session, account_id, staff)
-    return AccountOut.model_validate(
-        await _transition(
-            request,
-            session,
-            account,
-            allowed_from={AccountStatus.ACTIVE},
-            target=AccountStatus.SUSPENDED,
-            action="suspend",
-        )
-    )
+    return await _transition(request, session, account, AccountStatus.SUSPENDED)
 
 
 @router.post("/{account_id}/resume", response_model=AccountOut)
@@ -217,16 +161,7 @@ async def resume_account(
     account_id: uuid.UUID, request: Request, session: Session, staff: Staff
 ) -> AccountOut:
     account = await _get_account(session, account_id, staff)
-    return AccountOut.model_validate(
-        await _transition(
-            request,
-            session,
-            account,
-            allowed_from={AccountStatus.SUSPENDED},
-            target=AccountStatus.ACTIVE,
-            action="resume",
-        )
-    )
+    return await _transition(request, session, account, AccountStatus.ACTIVE)
 
 
 @router.delete("/{account_id}", response_model=AccountOut)
@@ -234,13 +169,4 @@ async def terminate_account(
     account_id: uuid.UUID, request: Request, session: Session, staff: Staff
 ) -> AccountOut:
     account = await _get_account(session, account_id, staff)
-    return AccountOut.model_validate(
-        await _transition(
-            request,
-            session,
-            account,
-            allowed_from={AccountStatus.ACTIVE, AccountStatus.SUSPENDED, AccountStatus.FAILED},
-            target=AccountStatus.TERMINATED,
-            action="terminate",
-        )
-    )
+    return await _transition(request, session, account, AccountStatus.TERMINATED)

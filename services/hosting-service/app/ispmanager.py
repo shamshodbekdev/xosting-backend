@@ -127,6 +127,25 @@ class ISPManagerClient:
             for key in ("mysql_users", "restricted", "killed")
         }
 
+    async def apply_limits(self, username: str) -> str | None:
+        """Apply the plan's inode limit (plugin function ``xosting.apply_limits``).
+
+        ISPmanager presets enforce disk space but cannot express a file-count limit, so
+        the xosting.net plugin sets it from deploy/ispmanager/plans.tsv. Returns the
+        account's inode limit as the panel reports it ("0" = unlimited).
+        """
+        doc = await self.call("xosting.apply_limits", elid=username)
+        inodes = doc.get("inodes")
+        return inodes.get("$") if isinstance(inodes, dict) else inodes
+
+    async def clear_limits(self, username: str) -> None:
+        """Remove the account's inode limit before ``user.delete``.
+
+        ISPmanager deletes the user but leaves the user quota on the UID, and the next
+        account given that UID would inherit it.
+        """
+        await self.call("xosting.apply_limits", elid=username, clear="yes")
+
     async def list_users(self) -> list[dict[str, Any]]:
         doc = await self.call("user")
         return [

@@ -6,4 +6,7 @@
   <handler name="xosting_release_mysql" type="xml">
     <func name="xosting.release_mysql"/>
   </handler>
+  <handler name="xosting_apply_limits" type="xml">
+    <func name="xosting.apply_limits"/>
+  </handler>
 </mgrdata>

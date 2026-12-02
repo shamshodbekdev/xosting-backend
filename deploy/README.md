@@ -61,7 +61,9 @@ All commands run from `/var/www/xosting-backend` as root.
 | New platform admin | `deploy/xostingctl superuser` |
 | Backup now | `deploy/xostingctl backup` |
 | Reinstall nginx config | `deploy/xostingctl nginx` (fills in `PUBLIC_IP` and `GATEWAY_PORT` from `.env`, runs `nginx -t`, reloads) |
-| Re-apply hosting plans | `deploy/ispmanager/presets.sh` |
+| Re-apply hosting plans | edit `deploy/ispmanager/plans.tsv` (+ billing `seed_plans.py`), then `deploy/ispmanager/presets.sh`, `deploy/ispmanager/inode-limits.sh` |
+| Check plans match everywhere | `deploy/ispmanager/check-plans.sh` (billing = plans.tsv = ISPmanager presets; prints the plan table) |
+| Test every plan end to end | `deploy/tests/plans-e2e.sh` (about 4 min; see [Hosting plans](#hosting-plans-ispmanager-presets--cloudlinux-lve)) |
 | Install/update the ISPmanager plugin | `deploy/ispmanager/install-plugin.sh` (restarts the panel core only if a file changed) |
 | MySQL Governor | `dbtop` (live usage per account), `dbctl list`, `dbctl list-restricted`, `dbctl unrestrict <account>` |
 | Alert bot | `systemctl status xosting-alert`, log `/var/log/xosting-alert/bot.log`, update with `deploy/alert-bot/install.sh` (see [Emergency alert bot](#emergency-alert-bot)) |
@@ -98,7 +100,6 @@ All commands run from `/var/www/xosting-backend` as root.
 | Receiving cards for manual top-ups | `NEXT_PUBLIC_MANUAL_CARDS` in `.env`, then `build-frontends` | The dashboard shows the app's **placeholder** cards |
 | TON wallet | `NEXT_PUBLIC_TON_WALLET` | **Placeholder** address |
 | Mail DNS at the registrar (Spaceship) | `mail` A, MX, SPF, DKIM, DMARC: see [Mail](#mail) | Not published: outgoing mail is likely to be marked as spam |
-| Disk quotas | see [Disk quotas](#disk-quotas) | **Not enforced yet**: one-shot quota boot prepared, then make permanent and set `limit_quota` |
 | Payment providers | billing Django admin `https://api.xosting.net/api/v1/billing/admin/` | All disabled |
 | HUMO auto-confirm, Telegram | `HUMO_*`, `TELEGRAM_*` (see main README) | Off |
 | Off-host backups | see [Backups](#backups) | Same disk only |
@@ -237,17 +238,88 @@ Also ask the VPS provider to set the PTR (reverse DNS) of 82.23.250.213 to `isp.
 
 ## Hosting plans (ISPmanager presets + CloudLinux LVE)
 
-[`deploy/ispmanager/presets.sh`](ispmanager/presets.sh) creates the presets; ISPmanager
-applies the LVE limits to each user it creates from a preset. `HOSTING_PLAN_PRESETS` maps
-billing plans to presets (`hosting-start` → `start`, …). `express` is the internal staff plan and is not sold.
+Customers can see and order exactly four plans: Start, Business, Premium and Ultimate.
+`express` is the internal staff plan. It exists only as an ISPmanager preset: it is not in
+the billing catalogue, so the website cannot list it and `POST /billing/subscriptions`
+refuses it (400). `HOSTING_PLAN_PRESETS` in `.env` maps the four billing codes to presets
+(`hosting-start` → `start`, …).
 
-| Preset | Sites / DNS / mail domains | Mailboxes | DBs | CPU (SPEED) | RAM (PMEM) | IO | NPROC | EP |
-|---|---|---|---|---|---|---|---|---|
-| start | 1 | 1 | 1 | 10 % | 256 MB | 1 MB/s | 50 | 10 |
-| business | 5 | 10 | 5 | 25 % | 512 MB | 2 MB/s | 100 | 20 |
-| premium | 20 | 50 | 20 | 50 % | 1 GB | 4 MB/s | 150 | 30 |
-| ultimate | unlimited | unlimited | unlimited | 75 % | 2 GB | 8 MB/s | 200 | 50 |
-| express (staff) | unlimited | unlimited | unlimited | 400 % (4 cores) | 4 GB | 32 MB/s | 400 | 100 |
+| Plan | Price UZS/mo (yearly, per mo) | Disk | CPU | RAM | Sites | DBs | Mailboxes | Files (inodes) | Backup |
+|---|---|---|---|---|---|---|---|---|---|
+| Start | 12 000 (9 600) | 5 GB | 10 % | 256 MB | 1 | 1 | 1 | 100 000 | no |
+| Business | 29 000 (23 200) | 15 GB | 25 % | 512 MB | 5 | 5 | 10 | 250 000 | yes |
+| Premium | 59 000 (47 200) | 40 GB | 50 % | 1 GB | 20 | 20 | 50 | 500 000 | yes |
+| Ultimate | 99 000 (79 200) | 100 GB | 75 % | 2 GB | unlimited | unlimited | unlimited | 1 000 000 | yes |
+
+The same figures live in four places, and must stay equal:
+
+| Where | File | What it drives |
+|---|---|---|
+| Billing catalogue | `services/billing-service/apps/billing/management/commands/seed_plans.py` (applied by `xostingctl migrate`) | prices, what is sold, the plans API the dashboard reads |
+| Panel | [`deploy/ispmanager/plans.tsv`](ispmanager/plans.tsv), applied by `presets.sh` | ISPmanager presets: sites/DNS/mail domains, mailboxes, DBs, disk (`limit_quota`), LVE |
+| Landing page | `xosting-v2/messages/*.json` (`Pricing.plans.*.features`) | xosting.net pricing cards |
+| Dashboard fallback | `my-xosting/src/lib/dashboard/plans.ts` | used only if the plans API is down |
+
+`deploy/ispmanager/check-plans.sh` compares billing, `plans.tsv` and the live presets and
+exits 1 on a difference.
+
+**How limits are enforced:**
+
+| Limit | Enforced by |
+|---|---|
+| Disk | preset `limit_quota` → XFS **group** quota on the account's group (set by ISPmanager) |
+| Files (inodes) | XFS **user** quota set with `cl-quota` by `deploy/ispmanager/inode-limits.sh` (ISPmanager has no real inode limit) |
+| CPU, RAM, IO, NPROC, EP | CloudLinux LVE from the preset |
+| Sites, DBs, mailboxes | ISPmanager user limits from the preset |
+
+Inode limits are applied by the plugin function `xosting.apply_limits`, which hosting-service
+calls right after provisioning, and cleared (`clear=yes`) right before `user.delete`.
+ISPmanager leaves user quotas of deleted accounts behind, and the next account given that
+UID would inherit them. `xosting-inode-limits.timer` re-applies every account's limit
+every 15 minutes and clears limits left on UIDs without a user; it logs to
+`/var/log/xosting-inode-limits.log`. UIDs ≤ 1000 are never touched. Docker's UID 1000
+(`almalinux`) has no quota at all; `plans-e2e.sh` checks this.
+
+**Order → account.** The customer orders and pays on my.xosting.net. billing-service then
+publishes `subscription.activated`, which carries plan, domain (`resource_ref`) and user.
+hosting-service consumes the event stream (consumer group `hosting-service`) and drives
+the account from billing's subscription events:
+
+| Billing event | Account action |
+|---|---|
+| `subscription.activated` | create the account in ISPmanager, then apply its inode limit |
+| `subscription.suspended` (unpaid renewal) | suspend |
+| `subscription.reactivated` (renewal paid) | resume |
+| `subscription.expired` (cancelled, period over) | terminate |
+
+Delivery is at-least-once and the handlers are idempotent. A panel error leaves the event
+pending, and it is retried 5 times. Events left pending by a dead process are taken over
+after 5 minutes. Staff can still suspend, resume or terminate through
+`/api/v1/hosting/accounts/{id}/…`. Customers never receive a panel password by mail: on
+**My services → Panel password** the dashboard sets a new one and shows it once
+(`POST /api/v1/hosting/accounts/{id}/password`).
+
+**Test every plan:** run `deploy/tests/plans-e2e.sh`. It uses the public API with the
+browser apps' Origin headers. It checks:
+- **Catalogue:** the catalogue on the API and on xosting.net in all four languages, and that `express` is refused.
+- **Order:** a deposit approved by a temporary support-staff user, then order and pay for each plan.
+- **Limits:** provisioning by event, then the preset, LVE limits and disk and inode quotas against `plans.tsv`.
+- **Panel access:** the customer sets a panel password and logs in to the panel.
+- **Enforcement:** writes past the disk limit and file creation past the inode limit both fail with `EDQUOT`.
+- **Lifecycle:** suspend (panel login refused), resume, and terminate (user, LVE and quota limits removed).
+
+The test deletes everything it created, also on failure; `KEEP=1` keeps it. It
+temporarily uses up to 100 GB of disk (Ultimate's fill test).
+
+LVE details per preset (`IO`, `NPROC`, `EP` are not shown to customers):
+
+| Preset | IO | NPROC | EP |
+|---|---|---|---|
+| start | 1 MB/s | 50 | 10 |
+| business | 2 MB/s | 100 | 20 |
+| premium | 4 MB/s | 150 | 30 |
+| ultimate | 8 MB/s | 200 | 50 |
+| express (staff) | 32 MB/s | 400 | 100 (CPU 400 % = 4 cores, RAM 4 GB, no disk/inode limit) |
 
 Every preset has CageFS, SSL, shell (inside CageFS), Git, Composer, PHP (LSAPI, default
 8.4; 5.6/7.4/8.1/8.2/8.3 available), Node.js (default 22) and Python (default 3.12;
@@ -320,68 +392,41 @@ nothing for `/`: on a boot without the kernel argument, the remount ignores them
 comes up read-write without quotas (tested on a scratch XFS image). ISPmanager uses
 user and group quotas (`usrquota,grpquota`), not project quotas.
 
-**State on 2026-12-02.** ISPmanager's quota setup (10:52) had already added the kernel
-argument to both boot entries, `GRUB_CMDLINE_LINUX` in `/etc/default/grub` and
-`/etc/kernel/cmdline`, and `usrquota,grpquota` to `/etc/fstab`. A plain reboot would
-therefore have enabled quotas with no way back to the known-good setup. To keep a
-fallback:
-
-* The argument was removed from both existing entries, `/etc/default/grub` and
-  `/etc/kernel/cmdline`, so the **default entry matches the previously running kernel
-  command line exactly**. Backup of the originals: `/root/boot-backup-20261202-154505/`.
-  `/etc/fstab` keeps `usrquota,grpquota` (harmless without the argument, see above).
-* A copy of the default entry with the argument was added:
-  `/boot/loader/entries/71eaa66db3d8a7bf19f8bcef852184aa-5.14.0-741.28.1.el9_9.x86_64-quota.conf`
-  ("... with disk quotas"), and armed for **one boot** with
-  `grub2-reboot 71eaa66db3d8a7bf19f8bcef852184aa-5.14.0-741.28.1.el9_9.x86_64-quota`.
-  GRUB clears `next_entry` when it uses it, so every later reboot (including a reset
-  from the provider's panel) boots the unchanged default entry, **without quotas**,
-  until the change is made permanent (below).
-
-**After the quota boot, check** (all must pass before making it permanent):
-
-```bash
-grep -o 'rootflags=[^ ]*' /proc/cmdline      # rootflags=usrquota,grpquota
-findmnt -no OPTIONS /                        # ...,usrquota,grpquota
-xfs_quota -x -c state /                      # User + Group quota: Accounting ON, Enforcement ON
-grub2-editenv list | grep -E 'saved|next'    # saved_entry = default, no next_entry
-systemctl --failed                           # 0 loaded units listed
-systemctl is-active docker xosting ihttpd mysqld pdns exim dovecot nginx httpd \
-  fail2ban db_governor lve cagefs postgresql  # all "active"
-deploy/xostingctl ps                         # 17 containers Up / healthy
-curl -sk -o /dev/null -w '%{http_code}\n' https://isp.xosting.net:1500/ispmgr   # 200
-dig +short @82.23.250.213 xosting.net SOA    # PowerDNS answers
-fail2ban-client status | head -3; lvectl list | head -3; dbtop -c | head -3
-ADMIN_EMAIL=… ADMIN_PASSWORD=… deploy/tests/e2e-smoke.sh   # 36/36
-```
-
-If the quota boot does not come up (no SSH within a few minutes): **reboot from the
-provider's panel**; that boots the default entry without quotas. If it comes up but
-something is wrong: `reboot`; same result.
-
-**Make it permanent** (only after every check above passed). This puts the argument
-back everywhere ISPmanager had it, so kernels installed later (`dnf-automatic`
-installs security kernels, e.g. 5.14.0-741.29.1 on 2026-12-03) get it too, then
-removes the one-shot copy:
+**State: enforced and permanent since 2026-12-02.** ISPmanager's quota setup had put
+`rootflags=usrquota,grpquota` in the boot entries, `/etc/default/grub` and
+`/etc/kernel/cmdline`. For the first quota boot it was moved to a one-shot entry
+(`grub2-reboot`), with the default entry kept as a fallback. Backup of the originals:
+`/root/boot-backup-20261202-154505/`. That boot passed every check below. The argument was
+then put back everywhere and the one-shot entry removed. Kernels installed later
+(`dnf-automatic`, e.g. 5.14.0-741.29.1 on 2026-12-03 06:11 UTC) get it from
+`/etc/kernel/cmdline`:
 
 ```bash
 F=rootflags=usrquota,grpquota
 grubby --update-kernel=ALL --args="$F"
 grep -q "$F" /etc/default/grub || sed -i "s/^\(GRUB_CMDLINE_LINUX=\".*\)\"$/\1 $F\"/" /etc/default/grub
 grep -q "$F" /etc/kernel/cmdline || sed -i "1s/$/ $F/" /etc/kernel/cmdline
-rm /boot/loader/entries/71eaa66db3d8a7bf19f8bcef852184aa-5.14.0-741.28.1.el9_9.x86_64-quota.conf
+rm -f /boot/loader/entries/71eaa66db3d8a7bf19f8bcef852184aa-5.14.0-741.28.1.el9_9.x86_64-quota.conf
 grep -c "$F" /boot/loader/entries/*.conf /etc/default/grub /etc/kernel/cmdline   # each 1
-grubby --default-title                       # the plain AlmaLinux 9.9 entry, now with quotas
 ```
 
-Until this is done, the next reboot (after a kernel update or a provider reset) brings
-the server back **without** quotas: nothing breaks, but disk limits stop being enforced.
+**Check after any reboot** (the alert bot reports quota state after each boot):
 
-**Then enable the plans' disk limits:** set `limit_quota` (MB) on each preset
-(5/15/40/100 GB; `express` unlimited) and re-run the users' quota sync in ISPmanager.
-Docker containers run as UID 1000 and 10001; ISPmanager accounts start at 1010, so
-container files are never charged to a customer's quota. Keep it that way: never give
-an ISPmanager account UID 1000 or 10001.
+```bash
+grep -o 'rootflags=[^ ]*' /proc/cmdline      # rootflags=usrquota,grpquota
+findmnt -no OPTIONS /                        # ...,usrquota,grpquota
+xfs_quota -x -c state /                      # User + Group quota: Accounting ON, Enforcement ON
+grubby --info=ALL | grep -c rootflags=usrquota,grpquota   # one per kernel
+```
+
+If a boot ever comes up without quotas, nothing breaks, but limits are not enforced. Fix
+the boot entry with the commands above and reboot.
+
+Plan limits (disk per preset, inodes per account) are described in
+[Hosting plans](#hosting-plans-ispmanager-presets--cloudlinux-lve). Docker containers run
+as UID 1000 and 10001, and ISPmanager accounts start at 1010, so container files are never
+charged to a customer's quota. Keep it that way: never give an ISPmanager account UID 1000
+or 10001, and never put a quota on them.
 
 ## Security
 
@@ -540,6 +585,14 @@ healthchecks.io alerts you when the whole server, its network or the bot is gone
   database limit was enforced. Inside the account: PHP 8.4 LSAPI with MySQL, PostgreSQL
   (ISPmanager-created database), Python 3.10–3.14, Node.js 22 and a private Redis worked.
   Suspend, resume and terminate went through the platform API. The account was then removed.
+* Plans (`deploy/tests/plans-e2e.sh`, 2026-12-02): **141/141**, three runs. For each of the
+  four plans: ordered and paid through the API like my.xosting.net, provisioned from the
+  billing event, preset/LVE/quotas equal to `plans.tsv`. Writes stopped by the disk quota
+  at 5/15/40/100 GB. File creation stopped by the inode quota at 100k/250k/500k/1M.
+  Suspend blocked panel login, resume restored it, and terminate removed user, LVE and
+  quotas. express was refused. All test data deleted. The dashboard's Panel password
+  button was also checked in a real browser (Chromium): the password it showed logged in
+  to the panel.
 * DNS: a customer domain was published to ISPmanager's PowerDNS by pdns-sync within one
   interval and removed again.
 * Mail: verified STARTTLS (Let's Encrypt `isp.xosting.net`) and authenticated submission
@@ -568,6 +621,15 @@ Remove it afterwards: delete its rows (by `user_id`) from billing_db `billing_wa
 * Terminating a hosting account deletes the ISPmanager user and its site, but ISPmanager
   leaves the site's DNS zone behind. Remove it in the panel (DNS management) or with
   `mgrctl -m ispmgr domain.delete elid=<domain>`.
+* **Changing plan** (dashboard "Upgrade") is not handled. A second hosting subscription for
+  the same domain is paid, but hosting-service refuses it ("domain already hosted",
+  `hosting.account.failed` to staff Telegram) and the account keeps its old preset.
+  Change it in the panel (user → preset), then refund or credit the difference by hand.
+* Suspending, resuming or terminating through the staff hosting API does not change the
+  billing subscription. Terminating there leaves the subscription active, and it keeps
+  renewing. Cancel the subscription in billing as well. admin.xosting.net has no hosting
+  account screen yet: use the API (`/api/v1/hosting/accounts/{id}/suspend|resume`,
+  `DELETE`).
 * ISPmanager lists the compose bridge address 172.30.0.1 among the server's IPs. Do not
   assign it to users or sites (it exists only while Docker runs). Do not delete it in the
   panel either: that can remove the address from the bridge interface.
