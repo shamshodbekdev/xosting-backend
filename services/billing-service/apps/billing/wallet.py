@@ -109,6 +109,7 @@ def _deposit_payload(deposit: Deposit) -> dict:
         "amount": str(deposit.amount),
         "currency": deposit.currency,
         "method": deposit.method,
+        "channel": deposit.channel,
         "status": deposit.status,
         "reject_reason": deposit.reject_reason,
     }
@@ -218,6 +219,7 @@ def abandon_online_deposit(deposit_id: str) -> None:
     deposit.reject_reason = "The payment could not be started."
     deposit.reviewed_at = timezone.now()
     deposit.save(update_fields=["status", "reject_reason", "reviewed_at", "updated_at"])
+    publish_event("deposit.failed", user_id=str(deposit.user_id), payload=_deposit_payload(deposit))
 
 
 def settle_topup(invoice: Invoice, *, now: datetime) -> None:
@@ -453,6 +455,17 @@ def record_card_transfer(
         raw_text=raw_text,
     )
     if deposit is None:
+        publish_event(
+            "card_transfer.unmatched",
+            user_id=None,
+            payload={
+                "transfer_id": str(transfer.id),
+                "amount": str(transfer.amount),
+                "currency": transfer.currency,
+                "card_last4": transfer.card_last4,
+                "received_at": transfer.received_at.isoformat(),
+            },
+        )
         logger.warning(
             "card transfer did not match a deposit",
             extra={"transfer_id": str(transfer.id), "amount": str(amount), "card": card_last4},
@@ -566,14 +579,21 @@ def expire_card_transfer_deposits(now: datetime | None = None) -> int:
     """Close auto-confirmed deposits whose transfer never arrived (after a grace period)."""
     now = now or timezone.now()
     cutoff = now - timedelta(minutes=settings.HUMO_MATCH_GRACE_MINUTES)
-    expired = Deposit.objects.filter(
-        channel=Deposit.Channel.AUTO, status=Deposit.Status.PENDING, expires_at__lt=cutoff
-    ).update(
-        status=Deposit.Status.REJECTED,
-        reject_reason=EXPIRED_REASON,
-        reviewed_at=now,
-        updated_at=now,
-    )
+    with transaction.atomic():
+        stale = list(
+            Deposit.objects.select_for_update().filter(
+                channel=Deposit.Channel.AUTO, status=Deposit.Status.PENDING, expires_at__lt=cutoff
+            )
+        )
+        for deposit in stale:
+            deposit.status = Deposit.Status.REJECTED
+            deposit.reject_reason = EXPIRED_REASON
+            deposit.reviewed_at = now
+            deposit.save(update_fields=["status", "reject_reason", "reviewed_at", "updated_at"])
+            publish_event(
+                "deposit.expired", user_id=str(deposit.user_id), payload=_deposit_payload(deposit)
+            )
+    expired = len(stale)
     if expired:
         logger.info("card transfer deposits expired", extra={"count": expired})
     return expired

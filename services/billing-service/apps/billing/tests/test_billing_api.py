@@ -28,7 +28,7 @@ def test_subscribe_creates_pending_subscription_and_invoice(customer_client, pla
     assert body["subscription"]["status"] == "pending"
     assert body["invoice"]["total"] == "29000.00"
     assert body["invoice"]["number"].startswith("INV-")
-    assert event_types(fake_redis) == ["invoice.created"]
+    assert event_types(fake_redis) == ["invoice.created", "subscription.created"]
 
 
 def test_customers_cannot_see_each_others_invoices(customer_client, plan, staff_client):
@@ -68,7 +68,12 @@ def test_payment_activates_subscription_and_is_idempotent(
     subscription = Subscription.objects.get()
     assert subscription.status == Subscription.Status.ACTIVE
     assert subscription.current_period_end > subscription.current_period_start
-    assert event_types(fake_redis) == ["invoice.created", "invoice.paid", "subscription.activated"]
+    assert event_types(fake_redis) == [
+        "invoice.created",
+        "subscription.created",
+        "invoice.paid",
+        "subscription.activated",
+    ]
 
 
 def test_activation_event_carries_what_hosting_needs(

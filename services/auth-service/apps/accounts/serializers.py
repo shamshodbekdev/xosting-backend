@@ -192,4 +192,14 @@ class UserContactSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "email", "first_name", "telegram_chat_id", "is_active"]
+        fields = [
+            "id",
+            "email",
+            "first_name",
+            "last_name",
+            "phone",
+            "telegram_chat_id",
+            "is_active",
+            "email_verified",
+            "role",
+        ]

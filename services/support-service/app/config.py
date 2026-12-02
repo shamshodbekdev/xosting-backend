@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     jwt_issuer: str = "xosting-auth"
     jwt_audience: str = "xosting-api"
 
+    # Shared secret for service-to-service calls (``/internal/v1/*``); empty disables them.
+    internal_api_token: str = ""
+
     ws_heartbeat_seconds: float = 25.0
     max_message_length: int = 10_000
 

@@ -150,9 +150,10 @@ To'lovlarni tasdiqlash:
 - *HUMO bot*: transfers that matched nothing (wrong amount, unknown payer). *Biriktirish*
   credits the amount actually received to the customer's deposit.
 
-The alert bot (`payments_url` in `/etc/xosting-alert/alert.conf`) sends each new receipt,
-expired HUMO deposit and unmatched transfer to Telegram, and alerts when receipts wait over
-an hour, CHECKOUT.UZ refuses payments, or the listener stops while Auto Pay is on.
+Each new receipt, expired HUMO deposit and unmatched transfer goes to @Xosting_Notice_bot
+(see [Business notices bot](#business-notices-bot-xosting_notice_bot)). The alert bot
+(`payments_url` in `/etc/xosting-alert/alert.conf`) alerts when receipts wait over an
+hour, CHECKOUT.UZ refuses payments, or the listener stops while Auto Pay is on.
 
 Test everything (no money moves; HUMO notifications are simulated, the test user is deleted):
 
@@ -530,6 +531,43 @@ deploy/xostingctl compose exec -T postgres pg_restore -U postgres -d billing_db 
 #   gunzip -c $B/pdns-mysql.sql.gz | mysql powerdns
 deploy/xostingctl start
 ```
+
+## Business notices bot (@Xosting_Notice_bot)
+
+Staff/owner messages in Uzbek (Tashkent time, so'm amounts, link to the matching
+admin.xosting.net section) for: new registrations; successful, large (over
+`NOTICE_LARGE_DEPOSIT`, default 1 000 000 so'm), rejected, failed and expired top-ups;
+new receipts to approve; unmatched HUMO transfers; new tickets (full text) and customer
+replies; new orders, activations, plan changes, cancellations, suspensions for
+non-payment and overdue invoices; staff/admin sign-ins from a new IP and new
+staff/admin accounts; a daily summary at 09:00 for the previous day.
+Server and security alerts stay in @Danger_Warning_Robot (next section).
+
+How it works: services publish events on the Redis stream `xosting.events`. In
+billing-service, `apps/notices`: Celery beat runs `notices.pump_events` every 10 s.
+It reads the stream through the consumer group `billing-notices`, which starts at
+events published after its creation and never replays history. It queues one
+`notices.deliver_event` task per event, and that task renders the text. Then
+`notices.send_notice` sends it to each chat, with retries and backoff (honouring
+Telegram's `retry_after`). Each part is sent at most once, keyed in Redis by
+event, chat and part. Messages over 4096 characters are split. Customer requests
+never wait for Telegram. Customer details come from auth-service
+`/internal/v1/users/<id>/contact`. Summary counts come from
+`/internal/v1/stats` in auth-service and support-service.
+
+| Setting (.env) | Meaning |
+|---|---|
+| `NOTICE_BOT_TOKEN` | bot token (only billing-worker gets it; empty = notices off) |
+| `NOTICE_CHAT_IDS` | recipients, comma-separated (default `8993053917,6586600123`) |
+| `NOTICE_ADMIN_URL`, `NOTICE_LARGE_DEPOSIT` | link base, "large top-up" threshold |
+
+Every recipient must press **Start** in @Xosting_Notice_bot once; otherwise Telegram
+answers "chat not found" (logged as `notice rejected by Telegram`, not retried).
+Apply changes: `deploy/xostingctl compose up -d auth-service support-service
+billing-service billing-worker billing-beat`. Logs: `deploy/xostingctl logs billing-worker`.
+The admin site has no per-record URLs yet, so links open the section (payments, support...).
+Plan changes: the platform has no plan-change flow yet; the
+`subscription.plan_changed` notice is ready for when one publishes that event.
 
 ## Emergency alert bot
 

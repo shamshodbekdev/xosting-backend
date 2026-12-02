@@ -30,7 +30,23 @@ class UserManager(BaseUserManager["User"]):
 
     def create_superuser(self, email: str, password: str | None = None, **extra_fields) -> "User":
         extra_fields.update(role=Role.ADMIN, is_staff=True, is_superuser=True)
-        return self._create_user(email, password, **extra_fields)
+        user = self._create_user(email, password, **extra_fields)
+        # ``createsuperuser`` (xostingctl superuser): no actor in the panel.
+        from apps.core.events import publish_event
+
+        publish_event(
+            "staff.created",
+            user_id=str(user.id),
+            payload={
+                "email": user.email,
+                "full_name": user.full_name,
+                "role": user.role,
+                "promoted": False,
+                "actor_id": "",
+                "actor_email": "createsuperuser",
+            },
+        )
+        return user
 
 
 class User(AbstractBaseUser, PermissionsMixin):

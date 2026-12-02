@@ -122,6 +122,13 @@ services:
       HUMO_CARD_HOLDER: ${HUMO_CARD_HOLDER:-}
       HUMO_DEPOSIT_TTL_MINUTES: ${HUMO_DEPOSIT_TTL_MINUTES:-30}
       HUMO_MATCH_GRACE_MINUTES: ${HUMO_MATCH_GRACE_MINUTES:-30}
+      # Business notices (@Xosting_Notice_bot); the token itself goes to billing-worker only.
+      NOTICE_CHAT_IDS: ${NOTICE_CHAT_IDS:-8993053917,6586600123}
+      NOTICE_ADMIN_URL: ${NOTICE_ADMIN_URL:-https://admin.xosting.net}
+      NOTICE_LARGE_DEPOSIT: ${NOTICE_LARGE_DEPOSIT:-1000000}
+      AUTH_SERVICE_URL: http://auth-service:8000
+      SUPPORT_SERVICE_URL: http://support-service:8000
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?}
 
   # Auto-confirms HUMO deposits from @HUMOcardbot notifications (opt-in):
   #   docker compose --profile humo up -d
@@ -142,6 +149,9 @@ services:
   billing-worker:
     <<: *billing
     command: ["celery", "-A", "config", "worker", "--loglevel", "INFO", "--concurrency", "${CELERY_CONCURRENCY:-4}"]
+    environment:
+      <<: *billing-env
+      NOTICE_BOT_TOKEN: ${NOTICE_BOT_TOKEN:-}
     healthcheck:
       # `timeout` kills a hung probe: Docker does not, and stuck pings pile up on busy hosts.
       test: ["CMD-SHELL", "timeout 50 celery -A config inspect ping -d celery@$$HOSTNAME --timeout 10"]
@@ -185,6 +195,7 @@ services:
     environment:
       <<: *common-env
       DATABASE_URL: postgresql+asyncpg://support_user:${SUPPORT_DB_PASSWORD}@postgres:5432/support_db
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?}
 
   notification-service:
     build: { context: .., dockerfile: infrastructure/docker/notification-service.Dockerfile, target: runtime }

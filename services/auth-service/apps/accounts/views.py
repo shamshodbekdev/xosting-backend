@@ -2,9 +2,10 @@ import logging
 
 from django.contrib.auth.models import update_last_login
 from django.db import transaction
+from django.utils.dateparse import parse_datetime
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, permissions, status
-from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
@@ -16,6 +17,7 @@ from apps.core.permissions import IsInternalService
 
 from . import session
 from .models import User
+from .notices import announce_staff_login, registration_payload
 from .serializers import (
     BrowserLoginSerializer,
     ChangePasswordSerializer,
@@ -43,11 +45,7 @@ class RegisterView(generics.CreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        publish_event(
-            "user.registered",
-            user_id=str(user.id),
-            payload={"email": user.email, "first_name": user.first_name},
-        )
+        publish_event("user.registered", user_id=str(user.id), payload=registration_payload(user))
         logger.info("user registered", extra={"user_id": str(user.id)})
 
         client = session.client_from_request(request)
@@ -83,7 +81,13 @@ class LoginView(TokenObtainPairView):
     def post(self, request, *args, **kwargs) -> Response:
         client = session.client_from_request(request)
         if client is None:
-            return super().post(request, *args, **kwargs)
+            response = super().post(request, *args, **kwargs)
+            if response.status_code == status.HTTP_200_OK:
+                email = str(request.data.get(User.USERNAME_FIELD, "")).strip()
+                user = User.objects.filter(email__iexact=email).first()
+                if user is not None:
+                    announce_staff_login(request, user, client="api")
+            return response
 
         serializer = BrowserLoginSerializer(data=request.data, context={"request": request})
         try:
@@ -97,6 +101,7 @@ class LoginView(TokenObtainPairView):
         remember = serializer.validated_data["remember"]
         refresh = issue_refresh(user, remember=remember)
         update_last_login(None, user)
+        announce_staff_login(request, user, client=client.name)
         response = Response({"access": str(refresh.access_token)})
         session.set_refresh_cookie(response, client, str(refresh), remember=remember)
         return response
@@ -205,3 +210,27 @@ class InternalUserContactView(generics.RetrieveAPIView):
     authentication_classes: list = []
     permission_classes = [IsInternalService]
     lookup_field = "id"
+
+
+class InternalStatsView(APIView):
+    """``GET /internal/v1/stats?since=<iso>&until=<iso>`` - customer sign-ups in a
+    window (the daily business summary)."""
+
+    authentication_classes: list = []
+    permission_classes = [IsInternalService]
+
+    @extend_schema(exclude=True)
+    def get(self, request) -> Response:
+        since = parse_datetime(request.query_params.get("since", ""))
+        until = parse_datetime(request.query_params.get("until", ""))
+        if since is None or until is None:
+            raise ValidationError("since and until must be ISO 8601 date-times.")
+        customers = User.objects.filter(role="customer")
+        joined = customers.filter(date_joined__gte=since, date_joined__lt=until)
+        return Response(
+            {
+                "registrations": joined.count(),
+                "registrations_verified": joined.filter(email_verified=True).count(),
+                "customers_total": customers.filter(deleted_at__isnull=True).count(),
+            }
+        )

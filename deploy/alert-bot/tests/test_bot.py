@@ -162,7 +162,7 @@ class CheckFunctionsTest(unittest.TestCase):
     PAY_URL = "https://admin.example/dashboard/payments"
 
     def pay_run(self, data, listener="running"):
-        row = {"waiting": [], "expired": [], "unmatched": [], "checkout_failed": 0,
+        row = {"waiting": [], "checkout_failed": 0,
                "humo_auto": False, **data}
         return fake_run({"docker exec": (0, json.dumps(row) + "\n"),
                          "docker inspect": (0 if listener else 1, (listener or "No such object") + "\n")})
@@ -171,31 +171,13 @@ class CheckFunctionsTest(unittest.TestCase):
         with self.assertRaises(SkipCheck):
             checks.check_payments(self.ctx(self.pay_run({})))
 
-    def test_payments_new_items_are_announced_once_and_not_on_first_run(self):
-        state = {}
-        waiting = [{"n": "DEP-1", "a": "50000.00", "m": "humo", "t": 1_800_000_000.0 - 60}]
-        first = self.ctx(self.pay_run({"waiting": waiting}), state, payments_url=self.PAY_URL)
-        self.assertEqual(checks.check_payments(first), [])
-        self.assertEqual(first.events, [])  # already there when the bot started
-
-        waiting.append({"n": "DEP-2", "a": "120000.00", "m": "humo", "t": 1_800_000_000.0 - 30})
-        unmatched = [{"id": "t-1", "a": "7000.00", "c": "1837", "t": 1_800_000_000.0}]
-        expired = [{"n": "DEP-3", "a": "100437.00", "t": 1_800_000_000.0}]
-        ctx = self.ctx(self.pay_run({"waiting": waiting, "unmatched": unmatched, "expired": expired}),
-                       state, payments_url=self.PAY_URL)
-        checks.check_payments(ctx)
-        texts = [e[1] for e in ctx.events]
-        self.assertEqual(len(texts), 3)
-        self.assertIn("DEP-2", texts[0])
-        self.assertIn("120 000 so'm", texts[0])
-        self.assertIn(self.PAY_URL, texts[0])
-        self.assertIn("DEP-3", texts[1])
-        self.assertIn("*1837", texts[2])
-
-        again = self.ctx(self.pay_run({"waiting": waiting, "unmatched": unmatched, "expired": expired}),
-                         state, payments_url=self.PAY_URL)
-        checks.check_payments(again)
-        self.assertEqual(again.events, [])
+    def test_payments_items_are_left_to_the_notice_bot(self):
+        state = {"seen": ["DEP-1"]}
+        waiting = [{"n": "DEP-2", "a": "120000.00", "m": "humo", "t": 1_800_000_000.0 - 30}]
+        ctx = self.ctx(self.pay_run({"waiting": waiting}), state, payments_url=self.PAY_URL)
+        self.assertEqual(checks.check_payments(ctx), [])
+        self.assertEqual(ctx.events, [])  # billing-service sends these via @Xosting_Notice_bot
+        self.assertNotIn("seen", state)
 
     def test_payments_alerts(self):
         old = [{"n": "DEP-9", "a": "1000.00", "m": "humo", "t": 1_800_000_000.0 - 2 * 3600}]

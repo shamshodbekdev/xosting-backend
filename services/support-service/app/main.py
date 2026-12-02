@@ -11,7 +11,7 @@ from xosting_shared.logger import configure_logging
 
 from .config import Settings, get_settings
 from .db import Base, create_engine, create_sessionmaker
-from .routers import tickets, ws
+from .routers import internal, tickets, ws
 
 
 async def _check_database(request: Request) -> None:
@@ -59,4 +59,5 @@ def create_app(
     app.include_router(health_router({"database": _check_database, "redis": _check_redis}))
     app.include_router(tickets.router)
     app.include_router(ws.router)
+    app.include_router(internal.router)
     return app

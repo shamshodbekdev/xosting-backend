@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     "apps.core",
     "apps.billing",
     "apps.payments",
+    "apps.notices",
 ]
 
 MIDDLEWARE = [
@@ -157,6 +158,16 @@ CELERY_BEAT_SCHEDULE = {
         "task": "billing.expire_card_transfer_deposits",
         "schedule": crontab(minute="*/5"),
     },
+    # Business notices (@Xosting_Notice_bot): read new platform events every few seconds.
+    "notices-pump-events": {
+        "task": "notices.pump_events",
+        "schedule": env_int("NOTICE_PUMP_SECONDS", 10),
+        "options": {"expires": 60},
+    },
+    "notices-daily-summary": {
+        "task": "notices.daily_summary",
+        "schedule": crontab(minute=0, hour=env_int("NOTICE_SUMMARY_HOUR", 9)),
+    },
 }
 
 # --- Billing policy ---------------------------------------------------------------
@@ -205,3 +216,17 @@ PAYMENTS_RETURN_URL = env("PAYMENTS_RETURN_URL", "https://xosting.net/billing/in
 PAYMENTS_PUBLIC_BASE_URL = env("PAYMENTS_PUBLIC_BASE_URL", "https://api.xosting.net")
 
 LOGGING = django_logging_config(SERVICE_NAME, env("LOG_LEVEL", "INFO"))
+
+# --- Business notices (Telegram @Xosting_Notice_bot) ------------------------------
+# Staff notifications about registrations, payments, tickets, orders and admin
+# security. Disabled while the token is empty. The token goes to the worker only.
+NOTICE_BOT_TOKEN = env("NOTICE_BOT_TOKEN", "")
+NOTICE_CHAT_IDS = env_list("NOTICE_CHAT_IDS", ["8993053917", "6586600123"])
+NOTICE_ADMIN_URL = env("NOTICE_ADMIN_URL", "https://admin.xosting.net")
+NOTICE_TELEGRAM_API = env("NOTICE_TELEGRAM_API", "https://api.telegram.org")
+NOTICE_LARGE_DEPOSIT = Decimal(env("NOTICE_LARGE_DEPOSIT", "1000000"))
+NOTICE_CONSUMER_GROUP = env("NOTICE_CONSUMER_GROUP", "billing-notices")
+NOTICE_HTTP_TIMEOUT = env_int("NOTICE_HTTP_TIMEOUT", 15)
+AUTH_SERVICE_URL = env("AUTH_SERVICE_URL", "http://auth-service:8000")
+SUPPORT_SERVICE_URL = env("SUPPORT_SERVICE_URL", "http://support-service:8000")
+INTERNAL_API_TOKEN = env("INTERNAL_API_TOKEN", "")

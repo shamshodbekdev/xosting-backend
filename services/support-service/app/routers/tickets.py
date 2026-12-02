@@ -12,7 +12,14 @@ from ..db import get_session
 from ..events import emit
 from ..models import Ticket, TicketMessage, TicketStatus
 from ..schemas import MessageIn, MessageOut, TicketCreate, TicketDetail, TicketOut, TicketUpdate
-from ..service import TicketAccessDenied, TicketClosed, load_ticket, post_message, ticket_updated
+from ..service import (
+    TicketAccessDenied,
+    TicketClosed,
+    load_ticket,
+    post_message,
+    ticket_number,
+    ticket_updated,
+)
 
 router = APIRouter(prefix="/api/v1/support/tickets", tags=["support tickets"])
 
@@ -52,9 +59,11 @@ async def create_ticket(
         user_id=principal.user_id,
         payload={
             "ticket_id": str(ticket.id),
+            "number": ticket_number(ticket.id),
             "subject": ticket.subject,
             "department": ticket.department.value,
             "priority": ticket.priority.value,
+            "body": payload.body,
         },
     )
     return TicketDetail.model_validate(ticket)

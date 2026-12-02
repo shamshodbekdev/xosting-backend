@@ -25,6 +25,11 @@ class TicketClosed(Exception):
     pass
 
 
+def ticket_number(ticket_id: uuid.UUID | str) -> str:
+    """Short reference shown to people (tickets have no sequential number)."""
+    return str(ticket_id).replace("-", "")[:8].upper()
+
+
 def channel_for(state: Any, ticket_id: uuid.UUID | str) -> str:
     return f"{state.settings.pubsub_channel_prefix}{ticket_id}"
 
@@ -70,6 +75,20 @@ async def post_message(
             "support.ticket.replied",
             user_id=str(ticket.user_id),
             payload={"ticket_id": str(ticket.id), "subject": ticket.subject, "preview": body[:200]},
+        )
+    else:
+        await emit(
+            state,
+            "support.ticket.customer_replied",
+            user_id=str(ticket.user_id),
+            payload={
+                "ticket_id": str(ticket.id),
+                "number": ticket_number(ticket.id),
+                "subject": ticket.subject,
+                "department": ticket.department.value,
+                "priority": ticket.priority.value,
+                "body": body,
+            },
         )
     return message
 

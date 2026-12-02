@@ -26,6 +26,7 @@ from rest_framework.permissions import BasePermission
 from apps.core.events import publish_event
 
 from .models import Role, User
+from .notices import announce_staff_account, registration_payload
 from .serializers import revoke_sessions
 
 logger = logging.getLogger(__name__)
@@ -175,15 +176,17 @@ class ManagedUserViewSet(
             "user created by staff",
             extra={"user_id": str(user.id), "actor_id": str(self.request.user.id)},
         )
-        publish_event(
-            "user.registered",
-            user_id=str(user.id),
-            payload={"email": user.email, "first_name": user.first_name, "by_staff": True},
-        )
+        payload = registration_payload(user, by_staff=True)
+        publish_event("user.registered", user_id=str(user.id), payload=payload)
+        if user.role in STAFF_ROLES:
+            announce_staff_account(user, self.request.user, promoted=False)
 
     @transaction.atomic
     def perform_update(self, serializer: ManagedUserSerializer) -> None:
+        was_staff = serializer.instance.role in STAFF_ROLES
         user = serializer.save()
+        if user.role in STAFF_ROLES and not was_staff:
+            announce_staff_account(user, self.request.user, promoted=True)
         logger.info(
             "user updated by staff",
             extra={"user_id": str(user.id), "actor_id": str(self.request.user.id)},

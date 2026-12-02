@@ -121,6 +121,21 @@ def subscribe(
         period_start=None,  # the period starts when the invoice is paid
         due_at=now + timedelta(days=settings.BILLING_INVOICE_DUE_DAYS),
     )
+    publish_event(
+        "subscription.created",
+        user_id=str(user_id),
+        payload={
+            "subscription_id": str(subscription.id),
+            "plan_code": plan.code,
+            "plan_name": plan.name,
+            "service_type": plan.service_type,
+            "period_months": months,
+            "resource_ref": resource_ref,
+            "invoice_number": invoice.number,
+            "total": str(invoice.total),
+            "currency": invoice.currency,
+        },
+    )
     logger.info(
         "subscription created",
         extra={"subscription_id": str(subscription.id), "plan": plan.code},

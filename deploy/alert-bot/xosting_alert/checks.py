@@ -737,35 +737,20 @@ select json_build_object(
   'waiting', (select coalesce(json_agg(json_build_object(
       'n', number, 'a', amount, 'm', method, 't', extract(epoch from created_at))), '[]')
     from billing_deposit where status = 'pending' and channel = 'manual'),
-  'expired', (select coalesce(json_agg(json_build_object(
-      'n', number, 'a', amount, 't', extract(epoch from reviewed_at))), '[]')
-    from billing_deposit where channel = 'auto' and status = 'rejected' and reviewed_by is null
-      and reject_reason = 'The transfer was not received in time.'
-      and reviewed_at > now() - interval '1 day'),
-  'unmatched', (select coalesce(json_agg(json_build_object(
-      'id', id, 'a', amount, 'c', card_last4, 't', extract(epoch from received_at))), '[]')
-    from billing_cardtransfer where status = 'unmatched' and message_id > 0
-      and received_at > now() - interval '7 days'),
   'checkout_failed', (select count(*) from billing_deposit where channel = 'online'
       and reject_reason = 'The payment could not be started.'
       and reviewed_at > now() - interval '15 minutes'),
   'humo_auto', (select coalesce(bool_or(is_enabled), false) from billing_humoautopaysettings)
 )
 """
-SEEN_MAX = 500
-
-
-def money(amount) -> str:
-    return f"{float(amount):,.0f}".replace(",", " ") + " so'm"
 
 
 def check_payments(ctx: Context) -> list[Finding]:
-    """Top-ups staff must act on, and the payment parts that stopped working.
-
-    Events (sent once): a new HUMO receipt to approve, an auto-confirmed HUMO deposit
-    that expired unpaid (the customer may still have paid), a transfer the bot could not
-    match. Alerts: receipts waiting too long, CHECKOUT.UZ refusing payments, the HUMO
+    """Payment health: receipts waiting too long, CHECKOUT.UZ refusing payments, the HUMO
     listener down while HUMO Auto Pay is on.
+
+    Per-item business messages (each new receipt, expired HUMO deposits, transfers the
+    bot could not match) are sent by billing-service through @Xosting_Notice_bot.
     """
     cfg = ctx.cfg
     if not cfg.payments_url:
@@ -777,27 +762,7 @@ def check_payments(ctx: Context) -> list[Finding]:
         raise SkipCheck(f"billing_db unreachable: {text.strip()[:200]}")
     data = json.loads(text.strip().splitlines()[-1])
     url = esc(cfg.payments_url)
-    seen = set(ctx.state.get("seen", []))
-    first_run = "seen" not in ctx.state  # remember what is already there, do not flood
-    current = set()
-
-    def announce(key: str, message: str) -> None:
-        current.add(key)
-        if key not in seen and not first_run:
-            ctx.event(message, key=f"payment:{key}")
-
-    for d in data["waiting"]:
-        announce(d["n"], f"💳 Yangi to'lov arizasi: <code>{esc(d['n'])}</code>, {money(d['a'])} "
-                         f"({esc(d['m'])}, chek bilan). Tekshiring va tasdiqlang: {url}")
-    for d in data["expired"]:
-        announce(d["n"], f"⌛ HUMO to'lov muddati o'tdi: <code>{esc(d['n'])}</code>, "
-                         f"{money(d['a'])}. Bot o'tkazmani aniqlamadi; mijoz pul yuborgan "
-                         f"bo'lsa, bank ilovasida tekshirib tasdiqlang: {url}")
-    for t in data["unmatched"]:
-        announce(t["id"], f"🤖 HUMO kartaga (*{esc(t['c'])}) {money(t['a'])} keldi, lekin hech "
-                          f"bir to'lov arizasiga mos kelmadi. Biriktiring (HUMO bot): {url}")
-    # only what is still open is remembered: settled items never come back
-    ctx.state["seen"] = sorted(current)[-SEEN_MAX:]
+    ctx.state.pop("seen", None)  # left over from the per-item messages
 
     out = []
     old = [d for d in data["waiting"] if ctx.now - d["t"] > cfg.payment_wait_warn_minutes * 60]
