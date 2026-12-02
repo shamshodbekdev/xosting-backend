@@ -10,6 +10,10 @@ Reliability:
 * Recording is idempotent per bot message, so messages can be replayed safely.
 * On startup the most recent bot messages are re-read, so transfers received
   while the listener was down are still credited.
+* Only messages **the bot sent** count: the account's own outgoing messages in the bot
+  chat (or anything from another sender) are ignored, so typing a fake notification to
+  the bot cannot credit a deposit. The library's own handler does not check this, so the
+  listener registers its own.
 * If a transfer cannot be recorded (e.g. the database is unavailable) the
   listener disconnects and exits with an error; the container restarts it and
   the startup backfill picks the message up again.
@@ -27,7 +31,8 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import IntegrityError, close_old_connections
 from django.utils import timezone
-from humo_auto_pay import HumoAutoPay, Transaction, TransactionType, parse_message
+from humo_auto_pay import HumoAutoPay, ParsedNotification, TransactionType, parse_message
+from telethon import events
 from telethon.sessions import StringSession
 
 from . import wallet
@@ -62,6 +67,15 @@ def check_configuration() -> None:
     ]
     if missing:
         raise ListenerNotConfigured(f"Missing settings: {', '.join(missing)}")
+
+
+def is_from_bot(message, bot_id: int | None) -> bool:
+    """A message the bot sent to us, not one the account itself wrote in the bot chat."""
+    return (
+        bot_id is not None
+        and not getattr(message, "out", False)
+        and getattr(message, "sender_id", None) == bot_id
+    )
 
 
 def _local(value: datetime | None) -> datetime | None:
@@ -104,18 +118,43 @@ class HumoListener:
             cards=settings.HUMO_CARDS,
             bot_username=settings.HUMO_BOT_USERNAME,
         )
+        self.bot_id: int | None = None
         self._failure: BaseException | None = None
 
     async def run(self) -> None:
         """Listen until Telegram disconnects; raise if a transfer could not be recorded."""
-        await self.humo.start(self._on_payment, block=False)
+        await self.humo.connect()  # checks the session (SessionError) and the bot
+        client = self.humo.client
+        self.bot_id = (await client.get_entity(settings.HUMO_BOT_USERNAME)).id
+        client.add_event_handler(
+            self._on_message, events.NewMessage(chats=self.bot_id, incoming=True)
+        )
         try:
             await self.backfill()
-            await self.humo.client.run_until_disconnected()
+            await client.run_until_disconnected()
         finally:
+            client.remove_event_handler(self._on_message)
             await self.humo.stop()
         if self._failure is not None:
             raise ListenerFailed("A HUMO transfer could not be recorded") from self._failure
+
+    def credit_in(self, message) -> ParsedNotification | None:
+        """The incoming transfer to one of our cards this bot message reports, if any."""
+        if not is_from_bot(message, self.bot_id):
+            if getattr(message, "out", False):
+                logger.warning(
+                    "ignored a message the account itself wrote in the bot chat",
+                    extra={"message_id": getattr(message, "id", None)},
+                )
+            return None
+        parsed = parse_message(message.raw_text or "")
+        if (
+            parsed is None
+            or parsed.type is not TransactionType.CREDIT
+            or parsed.card_last4 not in self.cards
+        ):
+            return None
+        return parsed
 
     async def backfill(self) -> int:
         """Re-read recent bot messages (oldest first) and record any missed credits."""
@@ -130,36 +169,33 @@ class HumoListener:
         ]
         recorded = 0
         for message in reversed(messages):
-            text = message.raw_text or ""
-            parsed = parse_message(text)
-            if (
-                parsed is None
-                or parsed.type is not TransactionType.CREDIT
-                or parsed.card_last4 not in self.cards
-            ):
+            parsed = self.credit_in(message)
+            if parsed is None:
                 continue
-            await _record(parsed, message_id=message.id, received_at=message.date, raw_text=text)
+            await _record(
+                parsed, message_id=message.id, received_at=message.date, raw_text=message.raw_text
+            )
             recorded += 1
         logger.info("humo backfill finished", extra={"scanned": len(messages), "credits": recorded})
         return recorded
 
-    async def _on_payment(self, transaction: Transaction) -> None:
-        if transaction.message_id is None:
-            logger.warning("humo payment without a message id ignored")
+    async def _on_message(self, event) -> None:
+        message = event.message
+        parsed = self.credit_in(message)
+        if parsed is None:
             return
         try:
             await _record(
-                transaction,
-                message_id=transaction.message_id,
-                received_at=timezone.now(),
-                raw_text=transaction.raw_text,
+                parsed,
+                message_id=message.id,
+                received_at=message.date or timezone.now(),
+                raw_text=message.raw_text,
             )
         except Exception as exc:
-            # humo_auto_pay swallows callback errors and marks the message as seen,
-            # so stop here and let the restart + backfill retry it.
+            # Stop here and let the restart + backfill retry the message.
             logger.exception(
                 "recording humo transfer failed; restarting",
-                extra={"message_id": transaction.message_id},
+                extra={"message_id": message.id},
             )
             self._failure = exc
             await self.humo.client.disconnect()

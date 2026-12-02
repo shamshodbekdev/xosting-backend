@@ -261,33 +261,103 @@ def test_bot_notification_is_parsed_and_credits_the_deposit(customer_client):
     assert customer_client.get(WALLET).json()["balance"] == deposit["amount"]
 
 
-def test_backfill_records_only_credits_to_our_cards(customer_client, monkeypatch):
+BOT_ID = 777000123
+ACCOUNT_ID = 555
+
+
+def bot_message(id_, text, sender_id=BOT_ID):
+    """An incoming message as Telethon gives it; by default sent by the HUMO bot."""
+    return SimpleNamespace(
+        id=id_, raw_text=text, date=timezone.now(), out=False, sender_id=sender_id
+    )
+
+
+def own_message(id_, text):
+    """A message the listening account itself wrote in the bot chat."""
+    return SimpleNamespace(
+        id=id_, raw_text=text, date=timezone.now(), out=True, sender_id=ACCOUNT_ID
+    )
+
+
+@pytest.fixture
+def listener(monkeypatch):
+    async def record_inline(credit, **kwargs):  # same thread: in-memory SQLite
+        return humo._record_sync(credit, **kwargs)
+
+    monkeypatch.setattr(humo, "_record", record_inline)
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    instance = object.__new__(humo.HumoListener)
+    instance.cards = {"1234"}
+    instance.bot_id = BOT_ID
+    instance._failure = None
+    return instance
+
+
+def _amount_text(deposit) -> str:
+    return f"{int(Decimal(deposit['amount'])):,}".replace(",", ".") + ",00"
+
+
+def test_backfill_records_only_credits_to_our_cards(customer_client, listener):
     deposit = _start(customer_client).json()["deposit"]
-    amount = f"{int(Decimal(deposit['amount'])):,}".replace(",", ".") + ",00"
-    now = timezone.now()
+    amount = _amount_text(deposit)
     messages = [  # newest first, as Telegram returns them
-        SimpleNamespace(id=3, raw_text="Menu", date=now),
-        SimpleNamespace(id=2, raw_text=humo_message(amount, last4="9999"), date=now),
-        SimpleNamespace(id=1, raw_text=humo_message(amount), date=now),
+        bot_message(3, "Menu"),
+        bot_message(2, humo_message(amount, last4="9999")),
+        bot_message(1, humo_message(amount)),
     ]
 
     async def iter_messages(_bot, limit):
         for message in messages[:limit]:
             yield message
 
-    async def record_inline(credit, **kwargs):  # same thread: in-memory SQLite
-        return humo._record_sync(credit, **kwargs)
-
-    monkeypatch.setattr(humo, "_record", record_inline)
-    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
-    listener = object.__new__(humo.HumoListener)
-    listener.cards = {"1234"}
     listener.humo = SimpleNamespace(client=SimpleNamespace(iter_messages=iter_messages))
 
     assert asyncio.run(listener.backfill()) == 1
     assert asyncio.run(listener.backfill()) == 1  # replay is harmless
     assert CardTransfer.objects.count() == 1
     assert customer_client.get(WALLET).json()["balance"] == deposit["amount"]
+
+
+def test_backfill_ignores_notifications_the_account_wrote_itself(customer_client, listener):
+    """Typing a fake "🎉 To'ldirish" to the bot must not credit a pending deposit."""
+    deposit = _start(customer_client).json()["deposit"]
+    fake = humo_message(_amount_text(deposit))
+    messages = [
+        own_message(2, fake),
+        bot_message(1, fake, sender_id=ACCOUNT_ID),  # incoming, but not from the bot
+    ]
+
+    async def iter_messages(_bot, limit):
+        for message in messages[:limit]:
+            yield message
+
+    listener.humo = SimpleNamespace(client=SimpleNamespace(iter_messages=iter_messages))
+
+    assert asyncio.run(listener.backfill()) == 0
+    assert CardTransfer.objects.count() == 0
+    assert Deposit.objects.get(pk=deposit["id"]).status == Deposit.Status.PENDING
+    assert customer_client.get(WALLET).json()["balance"] == "0.00"
+
+
+def test_live_handler_credits_bot_messages_and_ignores_own_messages(customer_client, listener):
+    deposit = _start(customer_client).json()["deposit"]
+    text = humo_message(_amount_text(deposit))
+
+    asyncio.run(listener._on_message(SimpleNamespace(message=own_message(11, text))))
+    assert CardTransfer.objects.count() == 0
+    assert customer_client.get(WALLET).json()["balance"] == "0.00"
+
+    asyncio.run(listener._on_message(SimpleNamespace(message=bot_message(12, text))))
+    assert CardTransfer.objects.get().status == CardTransfer.Status.MATCHED
+    assert customer_client.get(WALLET).json()["balance"] == deposit["amount"]
+    assert listener._failure is None
+
+
+def test_is_from_bot():
+    assert humo.is_from_bot(bot_message(1, "x"), BOT_ID)
+    assert not humo.is_from_bot(own_message(1, "x"), BOT_ID)
+    assert not humo.is_from_bot(bot_message(1, "x"), None)  # bot not resolved yet
+    assert not humo.is_from_bot(bot_message(1, "x", sender_id=42), BOT_ID)
 
 
 def test_listener_refuses_to_start_without_credentials(humo_settings):
