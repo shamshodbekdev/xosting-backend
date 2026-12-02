@@ -159,6 +159,60 @@ class CheckFunctionsTest(unittest.TestCase):
         return checks.Context(make_config(**cfg), state if state is not None else {},
                               now=1_800_000_000.0, run=run)
 
+    PAY_URL = "https://admin.example/dashboard/payments"
+
+    def pay_run(self, data, listener="running"):
+        row = {"waiting": [], "expired": [], "unmatched": [], "checkout_failed": 0,
+               "humo_auto": False, **data}
+        return fake_run({"docker exec": (0, json.dumps(row) + "\n"),
+                         "docker inspect": (0 if listener else 1, (listener or "No such object") + "\n")})
+
+    def test_payments_skip_without_url(self):
+        with self.assertRaises(SkipCheck):
+            checks.check_payments(self.ctx(self.pay_run({})))
+
+    def test_payments_new_items_are_announced_once_and_not_on_first_run(self):
+        state = {}
+        waiting = [{"n": "DEP-1", "a": "50000.00", "m": "humo", "t": 1_800_000_000.0 - 60}]
+        first = self.ctx(self.pay_run({"waiting": waiting}), state, payments_url=self.PAY_URL)
+        self.assertEqual(checks.check_payments(first), [])
+        self.assertEqual(first.events, [])  # already there when the bot started
+
+        waiting.append({"n": "DEP-2", "a": "120000.00", "m": "humo", "t": 1_800_000_000.0 - 30})
+        unmatched = [{"id": "t-1", "a": "7000.00", "c": "1837", "t": 1_800_000_000.0}]
+        expired = [{"n": "DEP-3", "a": "100437.00", "t": 1_800_000_000.0}]
+        ctx = self.ctx(self.pay_run({"waiting": waiting, "unmatched": unmatched, "expired": expired}),
+                       state, payments_url=self.PAY_URL)
+        checks.check_payments(ctx)
+        texts = [e[1] for e in ctx.events]
+        self.assertEqual(len(texts), 3)
+        self.assertIn("DEP-2", texts[0])
+        self.assertIn("120 000 so'm", texts[0])
+        self.assertIn(self.PAY_URL, texts[0])
+        self.assertIn("DEP-3", texts[1])
+        self.assertIn("*1837", texts[2])
+
+        again = self.ctx(self.pay_run({"waiting": waiting, "unmatched": unmatched, "expired": expired}),
+                         state, payments_url=self.PAY_URL)
+        checks.check_payments(again)
+        self.assertEqual(again.events, [])
+
+    def test_payments_alerts(self):
+        old = [{"n": "DEP-9", "a": "1000.00", "m": "humo", "t": 1_800_000_000.0 - 2 * 3600}]
+        run = self.pay_run({"waiting": old, "checkout_failed": 3, "humo_auto": True}, listener="exited")
+        findings = {f.key: f for f in checks.check_payments(self.ctx(run, {"seen": []}, payments_url=self.PAY_URL))}
+        self.assertEqual(findings["payments-waiting"].severity, "warning")
+        self.assertEqual(findings["checkout-failing"].severity, "critical")
+        self.assertIn("3 ta", findings["checkout-failing"].text)
+        self.assertEqual(findings["humo-listener"].severity, "critical")
+
+    def test_payments_listener_only_matters_when_humo_auto_is_on(self):
+        run = self.pay_run({"humo_auto": False}, listener=None)
+        self.assertEqual(checks.check_payments(self.ctx(run, {"seen": []}, payments_url=self.PAY_URL)), [])
+        run = self.pay_run({"humo_auto": True}, listener=None)
+        keys = [f.key for f in checks.check_payments(self.ctx(run, {"seen": []}, payments_url=self.PAY_URL))]
+        self.assertEqual(keys, ["humo-listener"])
+
     def test_units(self):
         run = fake_run({"systemctl is-active": (3, "active\nfailed\n")})
         findings = checks.check_units(self.ctx(run))

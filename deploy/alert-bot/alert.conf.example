@@ -75,3 +75,7 @@ quota_mount = /
 sshd_paths = /etc/ssh/sshd_config /etc/ssh/sshd_config.d
 # the only units /restart accepts (owner only, with a confirmation button)
 restart_whitelist = nginx httpd exim dovecot fail2ban pdns ihttpd db_governor xosting mysqld postgresql
+# where staff approve top-ups: new HUMO receipts, expired HUMO deposits, transfers the
+# bot could not match, CHECKOUT.UZ failures and a stopped HUMO listener are reported
+# (empty = payments are not watched)
+payments_url = https://admin.xosting.net/dashboard/payments

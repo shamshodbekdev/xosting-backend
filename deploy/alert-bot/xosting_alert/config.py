@@ -44,6 +44,8 @@ class Config:
     backup_max_age_hours: float = 26
     lve_faults_per_hour: int = 100
     quota_warn_pct: float = 90
+    # a top-up waiting for staff (HUMO receipt) longer than this is reported
+    payment_wait_warn_minutes: float = 60
     critical_repeat_minutes: int = 30
     # what to watch
     units: list[str] = field(default_factory=list)
@@ -60,6 +62,8 @@ class Config:
     quota_mount: str = "/"
     sshd_paths: list[str] = field(default_factory=list)
     restart_whitelist: list[str] = field(default_factory=list)
+    # where staff approve top-ups (empty = do not watch payments)
+    payments_url: str = ""
     summary_time: str = "09:00"
     timezone: str = "Asia/Tashkent"
 
@@ -134,4 +138,5 @@ def load(path: str = CONFIG_FILE, token: str | None = None) -> Config:
     cfg.quota_mount = ch.get("quota_mount", "/")
     cfg.sshd_paths = _words(ch.get("sshd_paths", "/etc/ssh/sshd_config /etc/ssh/sshd_config.d"))
     cfg.restart_whitelist = _words(ch.get("restart_whitelist", ""))
+    cfg.payments_url = ch.get("payments_url", "").strip()
     return cfg

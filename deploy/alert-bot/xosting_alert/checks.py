@@ -730,6 +730,97 @@ def check_domains(ctx: Context) -> list[Finding]:
 
 
 # name -> (function, interval seconds)
+# ------------------------------------------------------------------ payments ---
+
+PAYMENTS_SQL = """
+select json_build_object(
+  'waiting', (select coalesce(json_agg(json_build_object(
+      'n', number, 'a', amount, 'm', method, 't', extract(epoch from created_at))), '[]')
+    from billing_deposit where status = 'pending' and channel = 'manual'),
+  'expired', (select coalesce(json_agg(json_build_object(
+      'n', number, 'a', amount, 't', extract(epoch from reviewed_at))), '[]')
+    from billing_deposit where channel = 'auto' and status = 'rejected' and reviewed_by is null
+      and reject_reason = 'The transfer was not received in time.'
+      and reviewed_at > now() - interval '1 day'),
+  'unmatched', (select coalesce(json_agg(json_build_object(
+      'id', id, 'a', amount, 'c', card_last4, 't', extract(epoch from received_at))), '[]')
+    from billing_cardtransfer where status = 'unmatched' and message_id > 0
+      and received_at > now() - interval '7 days'),
+  'checkout_failed', (select count(*) from billing_deposit where channel = 'online'
+      and reject_reason = 'The payment could not be started.'
+      and reviewed_at > now() - interval '15 minutes'),
+  'humo_auto', (select coalesce(bool_or(is_enabled), false) from billing_humoautopaysettings)
+)
+"""
+SEEN_MAX = 500
+
+
+def money(amount) -> str:
+    return f"{float(amount):,.0f}".replace(",", " ") + " so'm"
+
+
+def check_payments(ctx: Context) -> list[Finding]:
+    """Top-ups staff must act on, and the payment parts that stopped working.
+
+    Events (sent once): a new HUMO receipt to approve, an auto-confirmed HUMO deposit
+    that expired unpaid (the customer may still have paid), a transfer the bot could not
+    match. Alerts: receipts waiting too long, CHECKOUT.UZ refusing payments, the HUMO
+    listener down while HUMO Auto Pay is on.
+    """
+    cfg = ctx.cfg
+    if not cfg.payments_url:
+        raise SkipCheck("payments_url is not set")
+    postgres = f"{cfg.compose_project}-postgres-1"
+    rc, text = ctx.run(["docker", "exec", postgres, "psql", "-U", "postgres", "-d", "billing_db",
+                        "-AtX", "-c", PAYMENTS_SQL], 30)
+    if rc != 0:
+        raise SkipCheck(f"billing_db unreachable: {text.strip()[:200]}")
+    data = json.loads(text.strip().splitlines()[-1])
+    url = esc(cfg.payments_url)
+    seen = set(ctx.state.get("seen", []))
+    first_run = "seen" not in ctx.state  # remember what is already there, do not flood
+    current = set()
+
+    def announce(key: str, message: str) -> None:
+        current.add(key)
+        if key not in seen and not first_run:
+            ctx.event(message, key=f"payment:{key}")
+
+    for d in data["waiting"]:
+        announce(d["n"], f"💳 Yangi to'lov arizasi: <code>{esc(d['n'])}</code>, {money(d['a'])} "
+                         f"({esc(d['m'])}, chek bilan). Tekshiring va tasdiqlang: {url}")
+    for d in data["expired"]:
+        announce(d["n"], f"⌛ HUMO to'lov muddati o'tdi: <code>{esc(d['n'])}</code>, "
+                         f"{money(d['a'])}. Bot o'tkazmani aniqlamadi; mijoz pul yuborgan "
+                         f"bo'lsa, bank ilovasida tekshirib tasdiqlang: {url}")
+    for t in data["unmatched"]:
+        announce(t["id"], f"🤖 HUMO kartaga (*{esc(t['c'])}) {money(t['a'])} keldi, lekin hech "
+                          f"bir to'lov arizasiga mos kelmadi. Biriktiring (HUMO bot): {url}")
+    # only what is still open is remembered: settled items never come back
+    ctx.state["seen"] = sorted(current)[-SEEN_MAX:]
+
+    out = []
+    old = [d for d in data["waiting"] if ctx.now - d["t"] > cfg.payment_wait_warn_minutes * 60]
+    if old:
+        out.append(Finding("payments-waiting", "warning",
+                           f"⏳ {len(old)} ta to'lov arizasi {int(cfg.payment_wait_warn_minutes)} "
+                           f"daqiqadan ortiq tasdiq kutyapti: {url}"))
+    if data["checkout_failed"]:
+        out.append(Finding("checkout-failing", "critical",
+                           f"💥 CHECKOUT.UZ to'lovni ochmayapti: oxirgi 15 daqiqada "
+                           f"{data['checkout_failed']} ta urinish xato bilan tugadi. API kalitini "
+                           f"tekshiring (Django admin → Payment providers → CHECKOUT.UZ)."))
+    if data["humo_auto"]:
+        name = f"{cfg.compose_project}-billing-humo-listener-1"
+        rc, st = ctx.run(["docker", "inspect", "-f", "{{.State.Status}}", name], 15)
+        if rc != 0 or st.strip() != "running":
+            out.append(Finding("humo-listener", "critical",
+                               f"🤖 HUMO tinglovchi ishlamayapti (<code>{esc(name)}</code>: "
+                               f"{esc(st.strip()[:80] or 'topilmadi')}). HUMO to'lovlar "
+                               f"avtomatik tasdiqlanmaydi.", need=2))
+    return out
+
+
 CHECKS: dict[str, tuple[Callable[[Context], list[Finding]], int]] = {
     "system": (check_system, 60),
     "units": (check_units, 60),
@@ -740,6 +831,7 @@ CHECKS: dict[str, tuple[Callable[[Context], list[Finding]], int]] = {
     "fail2ban": (check_fail2ban, 60),
     "exim": (check_exim, 60),
     "governor": (check_governor, 60),
+    "payments": (check_payments, 60),
     "quota": (check_quota, 300),
     "lve": (check_lve, 300),
     "backup": (check_backup, 300),
