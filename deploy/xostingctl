@@ -4,7 +4,12 @@
 set -Eeuo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_DIR"
-C=(docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.prod.yml --env-file .env)
+C=(docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.prod.yml)
+# Hosts that also run ISPmanager (it owns ports 53/80/8080): see docker-compose.ispmanager.yml.
+if grep -qx 'XOSTING_ISPMANAGER=1' .env 2>/dev/null; then
+  C+=(-f infrastructure/docker-compose.ispmanager.yml)
+fi
+C+=(--env-file .env)
 
 usage() {
   cat <<USAGE
@@ -19,6 +24,19 @@ Usage: deploy/xostingctl <command>
   nginx              install deploy/nginx into /etc/nginx and reload
   compose ...        any docker compose command with the production files
 USAGE
+}
+
+env_value() { sed -n "s/^$1=//p" .env | tail -n1; }
+
+# Install an nginx file, filling in the public IP (server blocks listen on it, like
+# ISPmanager's own vhosts) and the gateway address from .env.
+install_nginx_conf() {
+  local ip gw
+  ip="$(env_value PUBLIC_IP)"; gw="$(env_value GATEWAY_PORT)"
+  [ -n "$ip" ] || { echo "PUBLIC_IP is not set in .env" >&2; exit 1; }
+  gw="${gw:-127.0.0.1:8080}"; [[ "$gw" == *:* ]] || gw="127.0.0.1:$gw"
+  sed -e "s/__PUBLIC_IP__/$ip/g" -e "s/__GATEWAY_ADDR__/$gw/g" "$1" > "$2.tmp"
+  chmod 644 "$2.tmp" && mv "$2.tmp" "$2"
 }
 
 migrate() {
@@ -43,7 +61,8 @@ case "${1:-}" in
   nginx)
     install -d /etc/nginx/snippets
     install -m 644 deploy/nginx/snippets/*.conf /etc/nginx/snippets/
-    install -m 644 deploy/nginx/xosting.conf deploy/nginx/xosting-api.conf.inc /etc/nginx/conf.d/
+    install_nginx_conf deploy/nginx/xosting.conf /etc/nginx/conf.d/xosting.conf
+    install_nginx_conf deploy/nginx/xosting-api.conf.inc /etc/nginx/conf.d/xosting-api.conf.inc
     nginx -t && systemctl reload nginx ;;
   compose)         shift; "${C[@]}" "$@" ;;
   *)               usage; [ -z "${1:-}" ] || exit 2 ;;

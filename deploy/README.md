@@ -1,7 +1,19 @@
-# Production deployment — single host (AlmaLinux 9)
+# Production deployment — single host (AlmaLinux 9 / CloudLinux 9 + ISPmanager 6)
 
-How xosting.net runs on `151.245.92.92`: what is installed, where things live,
-and how to operate, update, back up and restore it.
+How xosting.net runs on `82.23.250.213` (`isp.xosting.net`): what is installed, where
+things live, and how to operate, update, back up and restore it.
+
+The host also runs **ISPmanager 6 Host** and **CloudLinux 9** for the shared-hosting
+customers. ISPmanager owns nginx (80/443), Apache (127.0.0.1:8080), PowerDNS (53), MySQL,
+PostgreSQL, Exim/Dovecot and the iptables firewall. The platform fits around it:
+
+* `XOSTING_ISPMANAGER=1` in `.env` makes `deploy/xostingctl` and the backup script add
+  [`infrastructure/docker-compose.ispmanager.yml`](../infrastructure/docker-compose.ispmanager.yml):
+  no PowerDNS container (ISPmanager's answers on 53), pdns-sync talks to ISPmanager's
+  PowerDNS API instead.
+* The gateway listens on `127.0.0.1:8088` (`GATEWAY_PORT`), PostgreSQL on `127.0.0.1:5433`,
+  Redis on `127.0.0.1:6380`, so ISPmanager's Apache (8080) and the customers'
+  PostgreSQL (5432) keep their ports.
 
 ## Layout
 
@@ -11,25 +23,29 @@ and how to operate, update, back up and restore it.
 ├── xosting-v2/        landing page           -> https://xosting.net (www redirects)
 ├── auth-xosting/      sign-in / registration -> https://auth.xosting.net
 ├── my-xosting/        customer dashboard     -> https://my.xosting.net
-└── admin-xosting/     admin panel            -> https://admin.xosting.net
+├── admin-xosting/     admin panel            -> https://admin.xosting.net
+├── letsencrypt/       certbot webroot (ACME HTTP-01)
+└── xosting/           ISPmanager account "xosting" (mail for xosting.net)
 ```
 
 ```
-Internet ──443──> nginx (host, TLS, rate limits, security headers)
+Internet ──443──> nginx (ISPmanager's; TLS, rate limits, security headers)
                     ├─ xosting.net        -> 127.0.0.1:3000 landing
                     ├─ auth.xosting.net   -> 127.0.0.1:3002 auth-web
                     ├─ admin.xosting.net  -> 127.0.0.1:3003 admin-web
                     ├─ my.xosting.net     -> 127.0.0.1:3004 my-web
-                    └─ api.xosting.net    -> 127.0.0.1:8080 api-gateway (REST + /ws/)
-                                               └─ auth / billing (+worker, beat) / hosting /
-                                                  domain / support / notification services
-                                                  PostgreSQL 17, Redis 7, Mailpit
-Internet ──53───> PowerDNS (ns1-ns4.xosting.net)  <── pdns-sync <── domain_db
+                    ├─ api.xosting.net    -> 127.0.0.1:8088 api-gateway (REST + /ws/)
+                    │                          └─ auth / billing (+worker, beat) / hosting /
+                    │                             domain / support / notification services
+                    │                             PostgreSQL 17, Redis 7, Mailpit
+                    └─ customer sites     -> ISPmanager vhosts (Apache/LSAPI, CageFS, LVE)
+Internet ──53───> PowerDNS (ISPmanager's)  <── pdns-sync (API, 172.30.0.0/24 only) <── domain_db
+Internet ──1500─> ISPmanager panel (https://isp.xosting.net:1500)  <── hosting-service (API)
+notification-service ──587 STARTTLS──> Exim (no-reply@xosting.net, DKIM)
 ```
 
-Everything except nginx runs in **one Docker Compose project** (`xosting`) built from
-`infrastructure/docker-compose.yml` + `infrastructure/docker-compose.prod.yml`.
-Public ports: 22 (SSH), 53 (DNS), 80/443 (nginx). Every HTTP service binds to 127.0.0.1.
+Everything except nginx and ISPmanager runs in **one Docker Compose project** (`xosting`).
+Every published container port binds to 127.0.0.1.
 
 ## Day-to-day operations
 
@@ -44,7 +60,8 @@ All commands run from `/var/www/xosting-backend` as root.
 | Run migrations | `deploy/xostingctl migrate` |
 | New platform admin | `deploy/xostingctl superuser` |
 | Backup now | `deploy/xostingctl backup` |
-| Reinstall nginx config | `deploy/xostingctl nginx` |
+| Reinstall nginx config | `deploy/xostingctl nginx` (fills in `PUBLIC_IP` and `GATEWAY_PORT` from `.env`, runs `nginx -t`, reloads) |
+| Re-apply hosting plans | `deploy/ispmanager/presets.sh` |
 | End-to-end check | `ADMIN_EMAIL=… ADMIN_PASSWORD=… deploy/tests/e2e-smoke.sh` (creates an `e2e-*@example.com` customer, see below) |
 | Anything else | `deploy/xostingctl compose <docker compose args>` |
 
@@ -55,10 +72,21 @@ All commands run from `/var/www/xosting-backend` as root.
 
 * **`/var/www/xosting-backend/.env`** (mode 600, git-ignored) holds every secret and
   setting, generated at install time. It is included in the nightly backup.
+  Host-specific keys: `XOSTING_ISPMANAGER=1`, `PUBLIC_IP`, `PDNS_API_KEY`, `PDNS_API_URL`,
+  `GATEWAY_PORT=127.0.0.1:8088`, `POSTGRES_PORT=5433`, `REDIS_PORT=6380`,
+  `TRUSTED_PROXIES=172.30.0.1/32`.
 * `NEXT_PUBLIC_*` values in `.env` are compiled into the front-ends: after changing
   them run `deploy/xostingctl build-frontends`.
-* The first platform admin is `admin@xosting.net`; its initial password is in
-  `/root/xosting-admin-credentials.txt` (root only). Change it, then delete the file.
+* Credentials created at install time (root only, mode 600). Change the passwords, then
+  delete the files:
+  * `/root/xosting-admin-credentials.txt`: platform admin `admin@xosting.net`.
+  * `/root/xosting-ispmanager-account.txt`: ISPmanager user `xosting` and the
+    `no-reply@` / `admin@xosting.net` mailboxes. The `no-reply@` password is also
+    `SMTP_PASSWORD` in `.env`: change both together.
+* hosting-service signs in to ISPmanager as the dedicated administrator `xostingapi`
+  (`ISPMANAGER_USERNAME/PASSWORD`). ISPmanager creates administrators as uid-0 aliases in
+  `/etc/passwd`; its shell is `/sbin/nologin`, SSH is key-only, FTP and Dovecot refuse uid 0.
+  If you edit that administrator in the panel, check the shell again.
 
 ### Still to configure before taking real customers
 
@@ -66,67 +94,152 @@ All commands run from `/var/www/xosting-backend` as root.
 |---|---|---|
 | Receiving cards for manual top-ups | `NEXT_PUBLIC_MANUAL_CARDS` in `.env`, then `build-frontends` | The dashboard shows the app's **placeholder** cards |
 | TON wallet | `NEXT_PUBLIC_TON_WALLET` | **Placeholder** address |
-| Outgoing email | `SMTP_HOST/PORT/TLS_MODE/USERNAME/PASSWORD` | Mail goes to Mailpit (`ssh -L 8025:127.0.0.1:8025`, http://localhost:8025) |
-| ISPmanager panel | `ISPMANAGER_URL/USERNAME/PASSWORD`, `NEXT_PUBLIC_PANEL_URL` | Placeholder: hosting accounts end in `failed` |
+| Mail DNS at the registrar (Spaceship) | `mail` A, MX, SPF, DKIM, DMARC: see [Mail](#mail) | Not published: outgoing mail is likely to be marked as spam |
+| Disk quotas | see [Disk quotas](#disk-quotas-not-yet-enforced) | **Not enforced** (`/` mounted `noquota`) |
+| ISPmanager panel certificate | ISPmanager, Settings → panel SSL for `isp.xosting.net` | Self-signed: browsers warn on :1500 |
 | Payment providers | billing Django admin `https://api.xosting.net/api/v1/billing/admin/` | All disabled |
 | HUMO auto-confirm, Telegram | `HUMO_*`, `TELEGRAM_*` (see main README) | Off |
+| Off-host backups | see [Backups](#backups) | Same disk only |
 
 After editing `.env`: `deploy/xostingctl up`.
 
+## nginx (inside ISPmanager's nginx)
+
+`deploy/xostingctl nginx` installs `deploy/nginx/xosting.conf` and `xosting-api.conf.inc`
+into `/etc/nginx/conf.d/` and the snippets into `/etc/nginx/snippets/`. ISPmanager's
+`nginx.conf` includes `conf.d/*.conf` before its own vhosts, and it never rewrites these
+files. Rules the config follows so ISPmanager keeps working:
+
+* **Server blocks listen on `82.23.250.213:80/443`**, like ISPmanager's generated vhosts
+  (`listen 82.23.250.213:80;`). nginx never matches a wildcard `listen 80` server on a socket
+  bound to a specific IP, so wildcard blocks would stop working as soon as ISPmanager
+  creates its first customer site.
+* The first server on `82.23.250.213:80` is a copy of ISPmanager's default server (its
+  `vhosts-includes`, phpMyAdmin/Roundcube aliases, fallback to Apache). Bare-IP and
+  unknown-host requests behave exactly as on a stock ISPmanager host.
+* The first server on `82.23.250.213:443` closes unknown-host TLS requests (444).
+* No `default_server` flags, no http-level timeouts or `limit_*_status`, and the WebSocket
+  map variable is `$xosting_connection_upgrade`. Nothing collides with or changes
+  ISPmanager's vhosts.
+
 ## TLS
 
-Let's Encrypt certificates (webroot `/var/www/letsencrypt`, account
-`shamshodbekdev@gmail.com`): `xosting.net` (+www), `auth.`, `my.`, `admin.`,
-`api.xosting.net`. `certbot-renew.timer` renews them; the deploy hook
-`/etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh` reloads nginx.
-Check with `certbot certificates`.
+Let's Encrypt certificates from **certbot in webroot mode** (`/var/www/letsencrypt`,
+served by `snippets/xosting-acme.conf` in our server blocks only, account
+`shamshodbekdev@gmail.com`): `xosting.net` (+www), `auth.`, `my.`, `admin.`, `api.`, and
+`isp.xosting.net`. ISPmanager's own Let's Encrypt module is untouched: it serves its
+challenges from `/usr/local/mgr5/www/letsencrypt` for the domains it owns, and none of
+these names belong to an ISPmanager site.
 
-nginx config lives in `deploy/nginx/` and is installed to `/etc/nginx/conf.d/xosting.conf`,
-`/etc/nginx/conf.d/xosting-api.conf.inc` and `/etc/nginx/snippets/xosting-*.conf`.
-TLS 1.2/1.3 only, HSTS, OCSP stapling, per-IP request/connection limits, unknown hosts
-and bare-IP requests closed with 444, `/metrics` not exposed.
+`certbot-renew.timer` renews them. Deploy hooks in `/etc/letsencrypt/renewal-hooks/deploy/`:
+`reload-nginx.sh`, and `install-exim-cert.sh`
+([`deploy/letsencrypt/install-exim-cert.sh`](letsencrypt/install-exim-cert.sh)), which
+copies the `isp.xosting.net` certificate to `/etc/exim/ssl/isp.xosting.net.{crt,key}`.
+Exim picks its certificate by SNI, so SMTP clients that connect as `isp.xosting.net`
+see a valid certificate. Check with `certbot certificates` and `certbot renew --dry-run`.
 
-## Nameservers (ns1-ns4.xosting.net)
+TLS 1.2/1.3 only, HSTS, unknown hosts and bare-IP HTTPS closed with 444, `/metrics` not
+exposed. No OCSP stapling: Let's Encrypt certificates no longer carry an OCSP URL.
 
-* **PowerDNS Authoritative 5.0** (container `pdns`, SQLite in volume `xosting_pdns-data`)
-  answers on `151.245.92.92:53` UDP/TCP. Authoritative only: recursion refused, AXFR
-  disabled, version hidden. HTTP API on `127.0.0.1:8081` (key `PDNS_API_KEY`).
-* **pdns-sync** (`python -m app.pdns_sync`, domain-service image) reconciles every
-  30 s: each domain in `active` or `pending_registration` gets a zone with NS
-  ns1-ns4 and the customer's records from domain_db; zones of removed, suspended,
-  expired or cancelled domains are deleted. It only touches zones it created
-  (PowerDNS `account = xosting-domain-service`).
-* The platform zone `xosting.net` is loaded by `deploy/pdns/bootstrap-xosting-zone.sh`
-  and is never touched by the sync.
+## DNS
 
-**DNS records required at the registrar's DNS (Spaceship)** for customer domains to resolve:
+* Public DNS for `xosting.net` is at **Spaceship** (`launch1/2.spaceship.net`). All
+  platform names point to 82.23.250.213.
+* **ISPmanager's PowerDNS** (MySQL backend) answers on port 53. Its HTTP API is enabled by
+  `/etc/pdns/pdns.d/xosting-api.conf` (from [`deploy/pdns/ispmanager-api.conf`](pdns/ispmanager-api.conf),
+  loaded through the line `include-dir=/etc/pdns/pdns.d` appended to `/etc/pdns/pdns.conf`).
+  It listens on port 8081 and accepts only 127.0.0.1 and the compose network
+  (`webserver-allow-from`). The ISPmanager firewall rule "xosting pdns-sync -> PowerDNS API"
+  opens 8081 to 172.30.0.0/24 only. If an ISPmanager update rewrites `pdns.conf`, re-add the
+  `include-dir` line and `systemctl restart pdns`.
+* **pdns-sync** reconciles every 30 s: each domain in `active` or `pending_registration`
+  gets a zone with NS ns1/ns2.xosting.net and the customer's records from domain_db. It
+  only touches zones it created (PowerDNS `account = xosting-domain-service`), never
+  ISPmanager's zones.
+* The ISPmanager account `xosting` owns a copy of the `xosting.net` zone matching the
+  public records (plus mail records and CAA `letsencrypt.org`). It becomes authoritative
+  only if the domain is delegated to ns1/ns2.xosting.net.
+* ISPmanager DNS defaults (for new customer zones): NS `ns1.xosting.net. ns2.xosting.net.`,
+  SOA contact `hostmaster@xosting.net`, one MX `mail`.
+
+**DNS records required at the registrar** for customer domains to resolve:
+`ns1.xosting.net A 82.23.250.213` and `ns2.xosting.net A 82.23.250.213` (both present).
+Both names point to one server, so there is **no DNS redundancy**.
+
+## Mail
+
+The ISPmanager account `xosting` owns the mail domain `xosting.net` (DKIM selector
+`dkim`, 2048-bit; DMARC `p=none`). Mailboxes: `no-reply@` (the platform's sender) and
+`admin@` (aliases `postmaster@`, `hostmaster@`, `abuse@`). Webmail: Roundcube through
+ISPmanager. IMAP/SMTP host: `isp.xosting.net`.
+
+notification-service sends through Exim: `SMTP_HOST=isp.xosting.net`, `SMTP_PORT=587`,
+`SMTP_TLS_MODE=starttls` (certificate verified), `SMTP_USERNAME=no-reply@xosting.net`.
+Mailpit still runs (`ssh -L 8025:127.0.0.1:8025`) for debugging. To use it again, set
+`SMTP_HOST=mailpit SMTP_PORT=1025 SMTP_TLS_MODE=none` and empty the SMTP credentials.
+
+**Add at Spaceship** so mail is delivered and not marked as spam:
 
 ```
-ns1.xosting.net  A  151.245.92.92
-ns2.xosting.net  A  151.245.92.92
-ns3.xosting.net  A  151.245.92.92
-ns4.xosting.net  A  151.245.92.92
+mail.xosting.net         A    82.23.250.213
+xosting.net              MX   10 mail.xosting.net.
+xosting.net              TXT  "v=spf1 ip4:82.23.250.213 a mx ~all"
+dkim._domainkey          TXT  (value: dig +short @127.0.0.1 dkim._domainkey.xosting.net TXT)
+_dmarc.xosting.net       TXT  "v=DMARC1; p=none; aspf=r; sp=none"
 ```
 
-Glue records are needed only if xosting.net itself is delegated to ns1-ns4.
-All four names point to one server, so there is **no DNS redundancy**: if this host
-is down, customer domains stop resolving. Registries such as .uz may require
-nameservers on different IPs/networks; add secondary servers before relying on this.
+Also ask the VPS provider to set the PTR (reverse DNS) of 82.23.250.213 to `isp.xosting.net`.
 
-Check: `dig @151.245.92.92 <customer-domain> SOA`.
+## Hosting plans (ISPmanager presets + CloudLinux LVE)
+
+[`deploy/ispmanager/presets.sh`](ispmanager/presets.sh) creates the presets; ISPmanager
+applies the LVE limits to each user it creates from a preset. `HOSTING_PLAN_PRESETS` maps
+billing plans to presets (`hosting-start` → `start`, …). `business99` is not sold.
+
+| Preset | Sites / DNS / mail domains | Mailboxes | DBs | CPU (SPEED) | RAM (PMEM) | IO | NPROC | EP |
+|---|---|---|---|---|---|---|---|---|
+| start | 1 | 1 | 1 | 10 % | 256 MB | 1 MB/s | 50 | 10 |
+| business | 5 | 10 | 5 | 25 % | 512 MB | 2 MB/s | 100 | 20 |
+| premium | 20 | 50 | 20 | 50 % | 1 GB | 4 MB/s | 150 | 30 |
+| ultimate | unlimited | unlimited | unlimited | 75 % | 2 GB | 8 MB/s | 200 | 50 |
+| business99 (staff) | unlimited | unlimited | unlimited | 400 % (4 cores) | 4 GB | 32 MB/s | 400 | 100 |
+
+Every preset has CageFS, SSL, shell (inside CageFS), Git, Composer, PHP (LSAPI, default
+8.4; 5.6/7.4/8.1/8.2/8.3 available), Node.js (default 22) and Python (default 3.12;
+3.10–3.14 in `/opt/ispmanager/pythonX.Y`) enabled. Check a user's limits with `lvectl list`.
+
+Runtimes available to customers:
+
+| | |
+|---|---|
+| PHP | alt-php 5.6, 7.4, 8.1–8.4 via LSAPI. `pdo`, `mysqli`, `pdo_mysql`, `pgsql`, `pdo_pgsql`, `igbinary`, `redis` enabled for 8.2–8.4 |
+| MySQL | 8.0 (CloudLinux MySQL Governor), local only |
+| PostgreSQL | 13 through ISPmanager, local only: 5432 is dropped by the firewall rule "PostgreSQL: local only" except from the server's own addresses. PostgreSQL 13 is past upstream EOL: plan an upgrade |
+| Node.js | 22 (`node`, `npm` inside CageFS), ISPmanager Node.js sites |
+| Python | 3.10–3.14 |
+| Redis | `redis-server` 7.2 inside CageFS, **one private instance per account** (no shared server, so tenants cannot read each other's keys), counted against the account's LVE limits: `redis-server --port 0 --unixsocket ~/.redis.sock --unixsocketperm 700 --daemonize yes --dir ~ --pidfile ~/.redis.pid` |
+
+### Disk quotas (not yet enforced)
+
+`/` is XFS mounted with `noquota`, so the plans' disk limits are not enforced and
+ISPmanager hides the disk field in presets. Enabling quotas needs a reboot. Plan a
+maintenance window and keep console access to the VPS open:
+`grubby --update-kernel=ALL --args="rootflags=uquota,pquota"`, reboot, check
+`findmnt -no OPTIONS /` shows `usrquota,prjquota`, then set `limit_quota` (MB) on each
+preset (5/15/40/100 GB) and re-run the users' quota sync in ISPmanager.
 
 ## Security
 
 | Layer | Setting |
 |---|---|
-| firewalld | public zone: ssh, http, https, dns (cockpit removed). Docker-published ports bypass firewalld, which is why every HTTP port is bound to 127.0.0.1 |
-| SSH | `/etc/ssh/sshd_config.d/10-xosting-hardening.conf`: MaxAuthTries 3, no X11/agent/TCP forwarding, idle timeout. **Password and root login are still enabled** because no SSH key was installed. Once `/root/.ssh/authorized_keys` (or `/home/deploy/.ssh/authorized_keys`) holds your key, add `PasswordAuthentication no` and `PermitRootLogin prohibit-password` to that file and `systemctl reload sshd` |
-| fail2ban | `/etc/fail2ban/jail.local`: sshd, nginx-http-auth, nginx-botsearch, nginx-limit-req; incremental bans up to 1 week (`fail2ban-client status sshd`). The administrator's SSH IP is in `ignoreip` |
+| Firewall | **ISPmanager-managed iptables** (`Firewall iptables` in ispmgr.conf; firewalld stays off). Public: 20-22, 25, 53, 80, 443, 110, 143, 465, 587, 993, 995, 1500, 35000-35999 (passive FTP). Added through ISPmanager: 8081 from 172.30.0.0/24 only; 5432 dropped except from the server's own addresses. Docker-published ports bypass iptables INPUT, which is why every container port is bound to 127.0.0.1 |
+| SSH | Key-only: `/etc/ssh/sshd_config.d/00-hardening.conf` (no passwords, root by key) + `10-xosting-hardening.conf` (MaxAuthTries 3, no X11/agent forwarding, local port forwarding only for `ssh -L` tunnels, idle timeout) |
+| fail2ban | `/etc/fail2ban/jail.local` (ISPmanager defaults) + `jail.d/90-xosting.local`: sshd (3 tries), nginx-http-auth, nginx-botsearch, nginx-limit-req, recidive (1 week); incremental bans up to 1 week. The administrator's SSH IP is in `ignoreip` |
 | Updates | `dnf-automatic.timer` installs security updates daily |
-| Users | `deploy` (wheel, docker) for key-based logins; password locked |
+| Users | `deploy` (wheel, docker) for key-based logins (root's keys copied), password locked |
 | Containers | Services run as non-root; front-ends and pdns-sync have read-only root filesystems, `no-new-privileges`, all capabilities dropped |
-| Docker logs | json-file, 20 MB x 5 per container (`/etc/docker/daemon.json`) |
-| SELinux | Permissive (as installed). `httpd_can_network_connect` is on, so nginx would keep working if switched to Enforcing |
+| Customers | CageFS for every preset, LVE limits, MySQL Governor, PHP per-user via LSAPI |
+| SELinux | Disabled (as installed by CloudLinux/ISPmanager) |
 
 ## Backups
 
@@ -136,12 +249,16 @@ Check: `dig @151.245.92.92 <customer-domain> SOA`.
 
 | File | Content |
 |---|---|
-| `postgres-all.sql.gz` | `pg_dumpall`: roles + all five databases (deposit receipts are stored in billing_db) |
+| `postgres-all.sql.gz` | `pg_dumpall`: roles + all five platform databases (deposit receipts are stored in billing_db) |
 | `<db>.dump` | per-database `pg_dump -Fc` for selective restore |
 | `redis.rdb` | Redis snapshot (event stream, Celery queues) |
-| `pdns.sqlite3` | PowerDNS zones |
-| `config.tar.gz` | `.env`, nginx, Let's Encrypt, fail2ban, sshd drop-ins |
+| `pdns-mysql.sql.gz` | ISPmanager's PowerDNS database (all zones), dumped with PowerDNS's own DB credentials |
+| `config.tar.gz` | `.env`, nginx, Let's Encrypt, fail2ban, sshd drop-ins, `/etc/pdns`, systemd units |
 | `SHA256SUMS` | integrity check: `sha256sum -c SHA256SUMS` |
+
+Customer hosting accounts (files, mail, MySQL/PostgreSQL) are backed up by **ISPmanager's
+own backup** (presets have `backup=on` except Start). Configure its schedule and storage
+in the panel.
 
 **Backups are on the same disk as the data.** Copy them off the host, e.g. a nightly
 `rsync -a /var/backups/xosting/ backup@other-host:xosting/` or an object-storage sync.
@@ -151,36 +268,50 @@ Check: `dig @151.245.92.92 <customer-domain> SOA`.
 ```bash
 cd /var/www/xosting-backend; B=/var/backups/xosting/<timestamp>
 deploy/xostingctl compose stop                      # stop writers
-deploy/xostingctl compose up -d postgres redis pdns
+deploy/xostingctl compose up -d postgres redis
 # One database (e.g. billing), replacing its contents:
 deploy/xostingctl compose exec -T postgres pg_restore -U postgres -d billing_db --clean --if-exists < $B/billing_db.dump
 # Or everything, on an empty postgres volume:
 #   docker volume rm xosting_postgres-data; deploy/xostingctl compose up -d postgres
 #   gunzip -c $B/postgres-all.sql.gz | deploy/xostingctl compose exec -T postgres psql -U postgres -d postgres
-# PowerDNS zones:
-docker cp $B/pdns.sqlite3 "$(deploy/xostingctl compose ps -q pdns)":/var/lib/powerdns/pdns.sqlite3
-deploy/xostingctl compose restart pdns
+# PowerDNS zones (ISPmanager's database):
+#   gunzip -c $B/pdns-mysql.sql.gz | mysql powerdns
 deploy/xostingctl start
 ```
 
-Restoring `pg_dumpall` into a scratch `postgres:17-alpine` container was verified at
-install time (all five databases and the admin account came back, and `pg_restore` of a
-single database worked).
+## Verification at install time (2026-12-02)
 
-## Verification at install time (2026-12-01)
-
-* `deploy/tests/e2e-smoke.sh`: **36/36 checks passed**. Covered: front-ends over HTTPS,
-  HTTP to HTTPS redirect, CORS allow/deny, register, Secure+HttpOnly refresh cookie, login
-  and a wrong password, dashboard session restore and 8 dashboard API calls, deposit
-  with receipt, customer blocked from approving and from admin sign-in, admin lists the
-  deposit, downloads the receipt and approves it, balance credited exactly once,
-  logout revokes the session. The test customers and their wallet data were then deleted.
-* DNS: a customer domain with A/CNAME/MX/TXT records was published by pdns-sync within
-  one interval; record removal and domain removal propagated; test data deleted.
-* Backup + restore, systemd stop/start of the whole stack, TLS protocol checks
-  (TLS 1.0/1.1 refused), public port scan (22, 53, 80, 443 only).
+* `deploy/tests/e2e-smoke.sh`: **36/36 checks passed**, twice (before and after switching
+  mail to Exim). Covered: front-ends over HTTPS, HTTP to HTTPS redirect, CORS allow/deny,
+  register, Secure+HttpOnly refresh cookie, login and a wrong password, dashboard session
+  restore and 8 dashboard API calls, deposit with receipt, customer blocked from approving
+  and from admin sign-in, admin lists the deposit, downloads the receipt and approves it,
+  balance credited exactly once, logout revokes the session. Test data deleted afterwards.
+* Hosting: a Start account ordered through `POST /api/v1/hosting/accounts` was created in
+  ISPmanager with LVE `SPEED 10 / PMEM 256M / EP 10 / NPROC 50 / IO 1024` and CageFS. Its
+  vhost (`listen 82.23.250.213:80`) coexisted with the platform's config. The preset's
+  database limit was enforced. Inside the account: PHP 8.4 LSAPI with MySQL, PostgreSQL
+  (ISPmanager-created database), Python 3.10–3.14, Node.js 22 and a private Redis worked.
+  Suspend, resume and terminate went through the platform API. The account was then removed.
+* DNS: a customer domain was published to ISPmanager's PowerDNS by pdns-sync within one
+  interval and removed again.
+* Mail: verified STARTTLS (Let's Encrypt `isp.xosting.net`) and authenticated submission
+  from the compose network; welcome email accepted by Exim.
+* ISPmanager regression: bare IP, unknown host, phpMyAdmin, Roundcube and the panel
+  (1500/1501) return the same responses as before the install.
+* Backup + restore (`pg_dumpall` into a scratch container, single-database `pg_restore`),
+  systemd stop/start of the whole stack, `certbot renew --dry-run`, TLS 1.0/1.1 refused.
 
 The smoke test leaves an `e2e-<timestamp>@example.com` customer with a credited wallet.
 Remove it afterwards: delete its rows (by `user_id`) from billing_db `billing_wallettransaction`,
 `billing_deposit`, `billing_wallet`, then
 `deploy/xostingctl compose exec auth-service python manage.py shell -c "from apps.accounts.models import User; User.objects.filter(email__startswith='e2e-', email__endswith='@example.com').delete()"`.
+
+## Known issues
+
+* Terminating a hosting account deletes the ISPmanager user and its site, but ISPmanager
+  leaves the site's DNS zone behind. Remove it in the panel (DNS management) or with
+  `mgrctl -m ispmgr domain.delete elid=<domain>`.
+* ISPmanager lists the compose bridge address 172.30.0.1 among the server's IPs. Do not
+  assign it to users or sites (it exists only while Docker runs). Do not delete it in the
+  panel either: that can remove the address from the bridge interface.

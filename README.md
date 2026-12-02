@@ -433,9 +433,10 @@ docker run --rm --network xosting_backend -e DATABASE_URL=postgres://postgres:<P
 
 ## Deploy to a single host (production)
 
-xosting.net runs on one AlmaLinux 9 server with Docker Compose (base file plus
-`infrastructure/docker-compose.prod.yml`), host nginx with Let's Encrypt, and PowerDNS for
-ns1-ns4.xosting.net. [`deploy/README.md`](deploy/README.md) is the operations guide: layout,
+xosting.net runs on one CloudLinux 9 server next to ISPmanager 6, with Docker Compose (base
+file plus `infrastructure/docker-compose.prod.yml` and, on ISPmanager hosts,
+`infrastructure/docker-compose.ispmanager.yml`), ISPmanager's nginx with Let's Encrypt
+(certbot, webroot), and ISPmanager's PowerDNS for ns1/ns2.xosting.net. [`deploy/README.md`](deploy/README.md) is the operations guide: layout,
 `deploy/xostingctl`, TLS, nameservers and the domain-service -> PowerDNS sync, security
 settings, backups and restore.
 

@@ -1,0 +1,23 @@
+# Overlay for a production host that also runs ISPmanager 6 (enabled by XOSTING_ISPMANAGER=1
+# in .env; deploy/xostingctl and the backup script add it after docker-compose.prod.yml).
+#
+# ISPmanager already owns:
+#   * 53/tcp+udp  its own PowerDNS (MySQL backend)  -> no pdns container here; pdns-sync
+#                 publishes customer zones through that server's HTTP API instead
+#                 (deploy/pdns/ispmanager-api.conf, reachable from the compose network only)
+#   * 80/443      its nginx                         -> deploy/nginx is installed into it
+#   * 8080        Apache behind nginx               -> set GATEWAY_PORT=127.0.0.1:8088 in .env
+# Every published port stays on 127.0.0.1.
+
+services:
+  pdns:
+    # Not started: ISPmanager's PowerDNS answers on port 53.
+    profiles: [standalone-dns]
+
+  pdns-sync:
+    depends_on: !override
+      postgres: { condition: service_healthy }
+    environment:
+      PDNS_API_URL: ${PDNS_API_URL:-http://host.docker.internal:8081}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
