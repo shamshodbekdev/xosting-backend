@@ -131,10 +131,13 @@ class UserSerializer(serializers.ModelSerializer):
             "phone",
             "telegram_chat_id",
             "role",
+            "is_active",
             "email_verified",
             "date_joined",
         ]
-        read_only_fields = ["id", "email", "role", "email_verified", "date_joined"]
+        # is_active is reported so clients can show a blocked account (the admin panel
+        # refuses sign-in without it) but only staff may change it, via /users/<id>.
+        read_only_fields = ["id", "email", "role", "is_active", "email_verified", "date_joined"]
 
 
 class RegisterSerializer(serializers.ModelSerializer):

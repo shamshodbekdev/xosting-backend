@@ -78,6 +78,21 @@ def test_me_requires_auth_and_allows_profile_update(api_client, user):
     assert user.role == "customer"  # role is read-only
 
 
+def test_me_reports_is_active_read_only(api_client, user):
+    """The admin panel refuses sign-in unless /me says the account is active."""
+    access = _login(api_client).json()["access"]
+    api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+    assert api_client.get(reverse("accounts:me")).json()["is_active"] is True
+
+    response = api_client.patch(reverse("accounts:me"), {"is_active": False}, format="json")
+
+    assert response.status_code == 200
+    assert response.json()["is_active"] is True
+    user.refresh_from_db()
+    assert user.is_active is True  # only staff can block or unblock, via /users/<id>
+
+
 def test_logout_blacklists_refresh_token(api_client, user):
     tokens = _login(api_client).json()
     api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
