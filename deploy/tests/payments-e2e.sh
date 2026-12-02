@@ -152,7 +152,10 @@ else
   check "a failed checkout is a clean 502" 502 "$code"
   check "failed top-up closed, nothing credited" "rejected 0.00" \
     "$(sql billing_db "select status from billing_deposit where user_id='$USER_ID' and method='checkout' order by created_at desc limit 1") $(balance)"
-  echo "  NOTE: CHECKOUT.UZ refused the request ($CHECKOUT_STATE): check the shop API key in Django admin"
+  why=$(docker logs --since 2m "$("${DC[@]}" ps -q billing-service)" 2>&1 | grep 'top-up checkout failed' | tail -1 \
+    | sed -n 's/.*"message": "top-up checkout failed: \([^"]*\)".*/\1/p')
+  CHECKOUT_STATE="error $code: ${why:-see billing-service logs}"
+  echo "  NOTE: CHECKOUT.UZ refused the payment: ${why:-see billing-service logs}"
 fi
 
 if [ "$AUTO" = true ]; then
@@ -346,7 +349,7 @@ R=$(sed -n 's/^RESULT //p' "$WORK/ui.log")
 check "dashboard tabs" "2" "$(jq -r '.tabs | length' <<<"$R")"
 check "online methods on the page" checkout "$(jq -r '.autoMethods | join(",")' <<<"$R")"
 check "transfer methods on the page" humo "$(jq -r '.manualMethods | join(",")' <<<"$R")"
-jq -r '.autoText' <<<"$R" | grep -q 'Payme, Click, Uzcard, Humo' && ok "Checkout.uz lists Payme, Click, Uzcard, Humo" || bad "Checkout.uz sub-methods missing"
+jq -r '.autoText' <<<"$R" | grep -q 'Payme, Click, Humo, Uzcard va boshqa bank ilovalari' && ok "Checkout.uz lists the banking apps" || bad "Checkout.uz sub-methods missing"
 hidden=$(jq -r '[.autoText, .manualText] | join(" ")' <<<"$R" | grep -oiE 'Toncoin|Uzum|Paynet|Visa|8600 \*|4278 \*|9860 \*\*\*\* \*\*\*\* 1234' | sort -u | paste -sd, || true)
 check "no other method or placeholder card on the page" "" "$hidden"
 jq -r '.transferText' <<<"$R" | tr -d ' ' | grep -q "$CARD" && ok "HUMO instructions show the full card number" || bad "card number not shown"

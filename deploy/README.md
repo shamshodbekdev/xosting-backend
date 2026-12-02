@@ -114,7 +114,7 @@ add one later (e.g. `payme`): configure and enable its provider in Django admin,
 
 | Method | How it works | Who confirms |
 |---|---|---|
-| CHECKOUT.UZ (Payme, Click, Uzcard, Humo on CHECKOUT.UZ's page) | top-up invoice -> `create_payment` -> customer pays on checkout.uz -> webhook, re-checked with `status_payment` (and every 5 min by Celery) | automatic |
+| CHECKOUT.UZ (Payme, Click, Humo, Uzcard and the other banking apps on its page) | top-up invoice -> `create_payment` -> customer pays on checkout.uz -> webhook, re-checked with `status_payment` (and every 5 min by Celery) | automatic |
 | HUMO, Auto Pay **on** | unique amount (+1..999 so'm) on a card from `HUMO_CARDS` -> customer transfers -> `billing-humo-listener` reads @HUMOcardbot -> credited | automatic; staff for the rest (below) |
 | HUMO, Auto Pay **off** | full card number shown -> customer transfers and uploads the receipt | staff, admin.xosting.net -> To'lovlarni tasdiqlash |
 

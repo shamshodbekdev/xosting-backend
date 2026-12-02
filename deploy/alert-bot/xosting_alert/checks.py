@@ -808,8 +808,10 @@ def check_payments(ctx: Context) -> list[Finding]:
     if data["checkout_failed"]:
         out.append(Finding("checkout-failing", "critical",
                            f"💥 CHECKOUT.UZ to'lovni ochmayapti: oxirgi 15 daqiqada "
-                           f"{data['checkout_failed']} ta urinish xato bilan tugadi. API kalitini "
-                           f"tekshiring (Django admin → Payment providers → CHECKOUT.UZ)."))
+                           f"{data['checkout_failed']} ta urinish xato bilan tugadi. Kassa API kalitini "
+                           f"(Django admin → Payment providers → CHECKOUT.UZ) va Checkout.uz "
+                           f"kabinetidagi IP whitelist'ni tekshiring; aniq sabab: "
+                           f"<code>deploy/xostingctl logs billing-service</code>."))
     if data["humo_auto"]:
         name = f"{cfg.compose_project}-billing-humo-listener-1"
         rc, st = ctx.run(["docker", "inspect", "-f", "{{.State.Status}}", name], 15)
