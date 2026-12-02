@@ -97,7 +97,7 @@ All commands run from `/var/www/xosting-backend` as root.
 | Receiving cards for manual top-ups | `NEXT_PUBLIC_MANUAL_CARDS` in `.env`, then `build-frontends` | The dashboard shows the app's **placeholder** cards |
 | TON wallet | `NEXT_PUBLIC_TON_WALLET` | **Placeholder** address |
 | Mail DNS at the registrar (Spaceship) | `mail` A, MX, SPF, DKIM, DMARC: see [Mail](#mail) | Not published: outgoing mail is likely to be marked as spam |
-| Disk quotas | see [Disk quotas](#disk-quotas-not-yet-enforced) | **Not enforced** (`/` mounted `noquota`) |
+| Disk quotas | see [Disk quotas](#disk-quotas) | **Not enforced yet**: one-shot quota boot prepared, then make permanent and set `limit_quota` |
 | ISPmanager panel certificate | ISPmanager, Settings → panel SSL for `isp.xosting.net` | Self-signed: browsers warn on :1500 |
 | Payment providers | billing Django admin `https://api.xosting.net/api/v1/billing/admin/` | All disabled |
 | HUMO auto-confirm, Telegram | `HUMO_*`, `TELEGRAM_*` (see main README) | Off |
@@ -269,14 +269,76 @@ a panel without the plugin), hosting-service logs a warning and still attempts t
 Verified 2026-12-02: a restricted Start account with 3 running heavy queries was terminated
 through the platform in 9.4 s (before: `user.delete` hung for minutes).
 
-### Disk quotas (not yet enforced)
+### Disk quotas
 
-`/` is XFS mounted with `noquota`, so the plans' disk limits are not enforced and
-ISPmanager hides the disk field in presets. Enabling quotas needs a reboot. Plan a
-maintenance window and keep console access to the VPS open:
-`grubby --update-kernel=ALL --args="rootflags=uquota,pquota"`, reboot, check
-`findmnt -no OPTIONS /` shows `usrquota,prjquota`, then set `limit_quota` (MB) on each
-preset (5/15/40/100 GB) and re-run the users' quota sync in ISPmanager.
+`/` is XFS. XFS turns quotas on **only at mount time**, so they need the kernel argument
+`rootflags=usrquota,grpquota`. The `usrquota,grpquota` options in `/etc/fstab` alone do
+nothing for `/`: on a boot without the kernel argument, the remount ignores them and `/`
+comes up read-write without quotas (tested on a scratch XFS image). ISPmanager uses
+user and group quotas (`usrquota,grpquota`), not project quotas.
+
+**State on 2026-12-02.** ISPmanager's quota setup (10:52) had already added the kernel
+argument to both boot entries, `GRUB_CMDLINE_LINUX` in `/etc/default/grub` and
+`/etc/kernel/cmdline`, and `usrquota,grpquota` to `/etc/fstab`. A plain reboot would
+therefore have enabled quotas with no way back to the known-good setup. To keep a
+fallback:
+
+* The argument was removed from both existing entries, `/etc/default/grub` and
+  `/etc/kernel/cmdline`, so the **default entry matches the previously running kernel
+  command line exactly**. Backup of the originals: `/root/boot-backup-20261202-154505/`.
+  `/etc/fstab` keeps `usrquota,grpquota` (harmless without the argument, see above).
+* A copy of the default entry with the argument was added:
+  `/boot/loader/entries/71eaa66db3d8a7bf19f8bcef852184aa-5.14.0-741.28.1.el9_9.x86_64-quota.conf`
+  ("... with disk quotas"), and armed for **one boot** with
+  `grub2-reboot 71eaa66db3d8a7bf19f8bcef852184aa-5.14.0-741.28.1.el9_9.x86_64-quota`.
+  GRUB clears `next_entry` when it uses it, so every later reboot (including a reset
+  from the provider's panel) boots the unchanged default entry, **without quotas**,
+  until the change is made permanent (below).
+
+**After the quota boot, check** (all must pass before making it permanent):
+
+```bash
+grep -o 'rootflags=[^ ]*' /proc/cmdline      # rootflags=usrquota,grpquota
+findmnt -no OPTIONS /                        # ...,usrquota,grpquota
+xfs_quota -x -c state /                      # User + Group quota: Accounting ON, Enforcement ON
+grub2-editenv list | grep -E 'saved|next'    # saved_entry = default, no next_entry
+systemctl --failed                           # 0 loaded units listed
+systemctl is-active docker xosting ihttpd mysqld pdns exim dovecot nginx httpd \
+  fail2ban db_governor lve cagefs postgresql  # all "active"
+deploy/xostingctl ps                         # 17 containers Up / healthy
+curl -sk -o /dev/null -w '%{http_code}\n' https://isp.xosting.net:1500/ispmgr   # 200
+dig +short @82.23.250.213 xosting.net SOA    # PowerDNS answers
+fail2ban-client status | head -3; lvectl list | head -3; dbtop -c | head -3
+ADMIN_EMAIL=… ADMIN_PASSWORD=… deploy/tests/e2e-smoke.sh   # 36/36
+```
+
+If the quota boot does not come up (no SSH within a few minutes): **reboot from the
+provider's panel**; that boots the default entry without quotas. If it comes up but
+something is wrong: `reboot`; same result.
+
+**Make it permanent** (only after every check above passed). This puts the argument
+back everywhere ISPmanager had it, so kernels installed later (`dnf-automatic`
+installs security kernels, e.g. 5.14.0-741.29.1 on 2026-12-03) get it too, then
+removes the one-shot copy:
+
+```bash
+F=rootflags=usrquota,grpquota
+grubby --update-kernel=ALL --args="$F"
+grep -q "$F" /etc/default/grub || sed -i "s/^\(GRUB_CMDLINE_LINUX=\".*\)\"$/\1 $F\"/" /etc/default/grub
+grep -q "$F" /etc/kernel/cmdline || sed -i "1s/$/ $F/" /etc/kernel/cmdline
+rm /boot/loader/entries/71eaa66db3d8a7bf19f8bcef852184aa-5.14.0-741.28.1.el9_9.x86_64-quota.conf
+grep -c "$F" /boot/loader/entries/*.conf /etc/default/grub /etc/kernel/cmdline   # each 1
+grubby --default-title                       # the plain AlmaLinux 9.9 entry, now with quotas
+```
+
+Until this is done, the next reboot (after a kernel update or a provider reset) brings
+the server back **without** quotas: nothing breaks, but disk limits stop being enforced.
+
+**Then enable the plans' disk limits:** set `limit_quota` (MB) on each preset
+(5/15/40/100 GB; `express` unlimited) and re-run the users' quota sync in ISPmanager.
+Docker containers run as UID 1000 and 10001; ISPmanager accounts start at 1010, so
+container files are never charged to a customer's quota. Keep it that way: never give
+an ISPmanager account UID 1000 or 10001.
 
 ## Security
 
