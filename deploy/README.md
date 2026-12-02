@@ -64,6 +64,7 @@ All commands run from `/var/www/xosting-backend` as root.
 | Re-apply hosting plans | `deploy/ispmanager/presets.sh` |
 | Install/update the ISPmanager plugin | `deploy/ispmanager/install-plugin.sh` (restarts the panel core only if a file changed) |
 | MySQL Governor | `dbtop` (live usage per account), `dbctl list`, `dbctl list-restricted`, `dbctl unrestrict <account>` |
+| Alert bot | `systemctl status xosting-alert`, log `/var/log/xosting-alert/bot.log`, update with `deploy/alert-bot/install.sh` (see [Emergency alert bot](#emergency-alert-bot)) |
 | End-to-end check | `ADMIN_EMAIL=… ADMIN_PASSWORD=… deploy/tests/e2e-smoke.sh` (creates an `e2e-*@example.com` customer, see below) |
 | Anything else | `deploy/xostingctl compose <docker compose args>` |
 
@@ -390,6 +391,97 @@ deploy/xostingctl compose exec -T postgres pg_restore -U postgres -d billing_db 
 #   gunzip -c $B/pdns-mysql.sql.gz | mysql powerdns
 deploy/xostingctl start
 ```
+
+## Emergency alert bot
+
+Telegram bot **@Danger_Warning_Robot**, code in [`deploy/alert-bot`](alert-bot). It runs
+**on the host** as `xosting-alert.service` (Python 3.9 standard library only, no pip
+packages, no Docker), so it keeps working, and reports, when Docker, MySQL or ISPmanager
+are down. Messages are in Uzbek.
+
+| | |
+|---|---|
+| Code (installed copy) | `/opt/xosting-alert` (from `deploy/alert-bot`, by `install.sh`) |
+| Config | `/etc/xosting-alert/alert.conf` (600; template [`alert.conf.example`](alert-bot/alert.conf.example)); `install.sh` never overwrites it |
+| Token | `/etc/xosting-alert/secret.env` (`BOT_TOKEN=`, 600). Never logged: a log filter redacts it |
+| State | `/var/lib/xosting-alert/state.json` (alerts, baselines, outbox, mute, Telegram offset) |
+| Logs | `/var/log/xosting-alert/bot.log` (rotated 5 × 5 MB); warnings also in `journalctl -u xosting-alert` |
+| Install / update | `deploy/alert-bot/install.sh` (copies code, installs and restarts the unit) |
+| Test message | `set -a; . /etc/xosting-alert/secret.env; set +a; python3 -I /opt/xosting-alert/run.py --test-alert` |
+| Dry run of every check | same, with `--once` instead (prints findings, sends nothing) |
+| Unit tests | `cd deploy/alert-bot/tests && python3 -I -m unittest discover -s .` |
+
+**Recipients.** `6586600123` (owner: all alerts, all commands) and `8993053917`
+(admin/support: all alerts, read-only commands). Messages from anyone else, and from
+group chats, are ignored without a reply. **Each recipient must press Start in the bot
+once**: Telegram does not let a bot write to someone who never opened its chat
+("chat not found"). Until then the bot keeps their messages in an outbox and retries every
+minute for 24 hours.
+
+**Severity.** 🔴 critical is repeated every 30 minutes while it lasts; 🟡 warning is sent
+once; ✅ a resolved message follows every alert that was sent. Flapping checks (HTTP,
+units, containers, load, memory, LVE, Governor) must fail 2–3 checks in a row first. If a
+check itself keeps failing (3 runs), a "Tekshiruv ishlamayapti" warning is sent instead of
+false alerts or false recoveries. Events (🚨 security, 🔑 SSH logins, reboots, actions)
+are one-off messages. A daily summary is sent at **09:00 Asia/Tashkent**.
+
+**Checks.**
+
+| Every | Check | Alert |
+|---|---|---|
+| 1 min | Disk and inodes of real filesystems | warning 80%, critical 90% |
+| 1 min | RAM (used = total − available), 5-min load per CPU | 90/95%; load 2×/4× CPUs, 3 min in a row |
+| 1 min | systemd units: nginx httpd mysqld postgresql pdns exim dovecot ihttpd (ISPmanager) db_governor fail2ban docker xosting | critical, 2 min in a row |
+| 1 min | The 17 `xosting` containers: missing, not running, unhealthy (skipped while Docker itself is down) | critical, 2 min in a row |
+| 1 min | HTTPS: xosting.net, auth., my., admin., api.xosting.net/healthz, panel `https://82.23.250.213:1500` | critical on status ≥ 500 or no answer, 2 min in a row |
+| 1 min | Every successful SSH login (user, IP, method) from journald | event |
+| 1 min | New UID 0 user; changed `authorized_keys` of root, UID-0 and wheel users (added/removed key fingerprints); changed `sshd_config` / `sshd_config.d` (with `sshd -t` result) | 🚨 event |
+| 1 min | `f2b-sshd` iptables chain missing → `systemctl restart fail2ban` (at most every 10 min), report whether it came back | event; critical if not restored |
+| 1 min | Exim queue size / growth | warning 100, critical 500; warning on +50 in 10 min |
+| 1 min | MySQL Governor restrictions (`dbctl list-restricted`) | warning per account |
+| 5 min | Disk quotas: enabled on `/`, permanent in the default boot entry, accounts ≥ 90% of their quota | critical if off; warning if not permanent / near quota |
+| 5 min | Accounts with ≥ 100 LVE faults in the last hour, 3 checks in a row | warning |
+| 5 min | Newest backup in `/var/backups/xosting` older than 26 h; last `xosting-backup.service` run failed | critical |
+| 1 h | TLS certificates of the six HTTPS endpoints and mail (`isp.xosting.net` 993, 587 STARTTLS): expiry, trust | warning < 14 d, critical < 3 d; untrusted: warning |
+| 1 h | Server IP on DNS blacklists | warning per list |
+| 6 h | ISPmanager license expiry (`licctl info ispmgr`), CloudLinux license (`cldetect --check-license`, token renewal), xosting.net expiry (RDAP) | warning < 14 d, critical < 3 d |
+
+Notes on the checks:
+
+* **Reboots.** On shutdown the bot records a clean stop only when systemd is shutting the
+  whole system down. A new boot without that marker (power loss, kernel panic, provider
+  reset) is reported as an unexpected reboot; both kinds report whether disk quotas came up.
+* **Short-lived certificates.** The panel's Let's Encrypt certificate for the IP address
+  lives about 6.7 days and ISPmanager renews it itself, so for certificates shorter than
+  six weeks the thresholds are a third (warning) and a sixth (critical) of the lifetime.
+* **Mail certificates** are checked as `isp.xosting.net`: `xosting.net` has no MX record
+  yet, and Exim chooses its certificate by SNI name.
+* **Blacklists.** Each list is first asked for its test entry (`127.0.0.2`) and skipped if
+  it does not answer: the server resolves through 8.8.8.8, and Spamhaus refuses public
+  resolvers, so `zen.spamhaus.org` is currently skipped. Seven other lists are used.
+* **CloudLinux** shows no expiry date (its license token is reissued daily), so the bot
+  alerts when the license check fails or the token stops being renewed.
+
+**Commands.**
+
+| Command | Who | |
+|---|---|---|
+| `/status` | both | uptime, load, RAM, disk, active alerts, mute |
+| `/disk` | both | filesystems, inodes, largest customer quotas |
+| `/services` | both | units and containers |
+| `/top` | both | top processes by CPU and RAM |
+| `/bans` | both | fail2ban jails and banned IPs |
+| `/mailq` | both | Exim queue: size, frozen, oldest, top recipient domains |
+| `/backup` | both | newest backup, age, size, last result, next run |
+| `/mute 30m` · `2h` · `1d` · `off` | owner | holds check alerts (max 7 days); alerts still active when it ends are sent then. SSH logins, security events and reboots are never muted |
+| `/restart <unit>` | owner | the only write action: units from `restart_whitelist` (nginx httpd exim dovecot fail2ban pdns ihttpd db_governor xosting mysqld postgresql), after an inline "Ha" button pressed by the same owner within 2 minutes; the result goes to both recipients |
+
+Commands older than 5 minutes (sent while the bot was down) are ignored.
+
+**healthchecks.io.** Create a check with period 1 minute and grace about 5 minutes, put
+its ping URL into `healthchecks_url` in `alert.conf`, then `systemctl restart
+xosting-alert`. The bot pings it after every check cycle (`/fail` if a cycle crashed), so
+healthchecks.io alerts you when the whole server, its network or the bot is gone.
 
 ## Verification at install time (2026-12-02)
 

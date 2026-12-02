@@ -1,0 +1,77 @@
+# xosting.net emergency alert bot: /etc/xosting-alert/alert.conf (root, 600).
+# The bot token is NOT here: it lives in /etc/xosting-alert/secret.env (BOT_TOKEN=...).
+# After editing: systemctl restart xosting-alert
+
+[telegram]
+# all alerts + all commands (/mute, /restart)
+owner_ids = 6586600123
+# all alerts + read-only commands
+readonly_ids = 8993053917
+
+[general]
+hostname = isp.xosting.net
+# healthchecks.io check URL, pinged every minute (empty = off). Set the check's period to
+# 1 minute and grace to ~5 minutes; healthchecks.io then alerts you when this server (or
+# the bot) stops pinging.  Example: https://hc-ping.com/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+healthchecks_url =
+critical_repeat_minutes = 30
+daily_summary_time = 09:00
+timezone = Asia/Tashkent
+
+[thresholds]
+disk_warn = 80
+disk_crit = 90
+inode_warn = 80
+inode_crit = 90
+mem_warn = 90
+mem_crit = 95
+# 5-minute load average per CPU
+load_warn_per_cpu = 2.0
+load_crit_per_cpu = 4.0
+exim_queue_warn = 100
+exim_queue_crit = 500
+# queue growth within 10 minutes
+exim_spike = 50
+# certificate expiry (short-lived certificates: a third / a sixth of their lifetime)
+cert_warn_days = 14
+cert_crit_days = 3
+# ISPmanager license and domain expiry
+expiry_warn_days = 14
+expiry_crit_days = 3
+backup_max_age_hours = 26
+# LVE faults of one account within the last hour (reported after 3 checks in a row)
+lve_faults_per_hour = 100
+quota_warn_pct = 90
+
+[checks]
+# systemd units (ihttpd = ISPmanager panel)
+units = nginx httpd mysqld postgresql pdns exim dovecot ihttpd db_governor fail2ban docker xosting
+compose_project = xosting
+expected_containers =
+    xosting-admin-web-1 xosting-api-gateway-1 xosting-auth-service-1 xosting-auth-web-1
+    xosting-billing-beat-1 xosting-billing-service-1 xosting-billing-worker-1
+    xosting-domain-service-1 xosting-hosting-service-1 xosting-landing-1 xosting-mailpit-1
+    xosting-my-web-1 xosting-notification-service-1 xosting-pdns-sync-1 xosting-postgres-1
+    xosting-redis-1 xosting-support-service-1
+# any HTTP status below 500 counts as up. The panel is checked by IP: its Let's Encrypt
+# certificate is issued for the IP address, not for isp.xosting.net.
+https_urls =
+    https://xosting.net/ https://auth.xosting.net/ https://my.xosting.net/
+    https://admin.xosting.net/ https://api.xosting.net/healthz https://82.23.250.213:1500/ispmgr
+# host:port[:smtp]  (smtp = STARTTLS). Mail uses the server name: xosting.net has no MX yet.
+tls_endpoints =
+    xosting.net:443 auth.xosting.net:443 my.xosting.net:443 admin.xosting.net:443
+    api.xosting.net:443 82.23.250.213:1500 isp.xosting.net:993 isp.xosting.net:587:smtp
+public_ip = 82.23.250.213
+# DNS blacklists. Each is self-tested (127.0.0.2 must be listed) and skipped if it does not
+# answer through this server's resolver: Spamhaus refuses public resolvers like 8.8.8.8.
+dnsbl_zones = zen.spamhaus.org bl.spamcop.net b.barracudacentral.org psbl.surriel.com
+    dnsbl-1.uceprotect.net all.s5h.net bl.mailspike.net truncate.gbudb.net
+domains = xosting.net
+backup_dir = /var/backups/xosting
+backup_unit = xosting-backup.service
+quota_expected = yes
+quota_mount = /
+sshd_paths = /etc/ssh/sshd_config /etc/ssh/sshd_config.d
+# the only units /restart accepts (owner only, with a confirmation button)
+restart_whitelist = nginx httpd exim dovecot fail2ban pdns ihttpd db_governor xosting mysqld postgresql

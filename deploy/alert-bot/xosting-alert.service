@@ -1,0 +1,22 @@
+[Unit]
+Description=xosting.net emergency alert bot (Telegram)
+Documentation=file:///var/www/xosting-backend/deploy/README.md
+# Deliberately no dependency on docker, mysqld or ISPmanager: it must report their failure.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/xosting-alert/secret.env
+ExecStart=/usr/bin/python3 -I /opt/xosting-alert/run.py
+Restart=always
+RestartSec=10
+# keep running under memory pressure, but never grow large itself
+OOMScoreAdjust=-500
+MemoryMax=256M
+PrivateTmp=yes
+UMask=0077
+# root: it reads iptables, journald, exim's queue, quotas, LVE and restarts whitelisted units
+
+[Install]
+WantedBy=multi-user.target
