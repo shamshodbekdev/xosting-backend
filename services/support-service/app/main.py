@@ -11,7 +11,7 @@ from xosting_shared.logger import configure_logging
 
 from .config import Settings, get_settings
 from .db import Base, create_engine, create_sessionmaker
-from .routers import internal, tickets, ws
+from .routers import chat, internal, tickets, ws
 
 
 async def _check_database(request: Request) -> None:
@@ -60,4 +60,6 @@ def create_app(
     app.include_router(tickets.router)
     app.include_router(ws.router)
     app.include_router(internal.router)
+    app.include_router(chat.public)
+    app.include_router(chat.staff)
     return app

@@ -178,6 +178,16 @@ func TestAuthenticationPolicy(t *testing.T) {
 	if resp, _ := do(t, http.MethodGet, gw.URL+"/api/v1/domains/availability?name=a.uz", "garbage", nil); resp.StatusCode != 200 {
 		t.Fatalf("public availability: %d", resp.StatusCode)
 	}
+	// Website chat: visitors have no account; operators' endpoints still need a token.
+	if resp, body := do(t, http.MethodPost, gw.URL+"/api/v1/support/chat/public/sessions", "", nil); resp.StatusCode != 200 || body.Service != "support" {
+		t.Fatalf("public chat: %d", resp.StatusCode)
+	}
+	if resp, _ := do(t, http.MethodGet, gw.URL+"/api/v1/support/chat/staff/sessions", "", nil); resp.StatusCode != 401 {
+		t.Fatalf("staff chat requires a token: got %d", resp.StatusCode)
+	}
+	if resp, _ := do(t, http.MethodGet, gw.URL+"/api/v1/support/chat/publicity", "", nil); resp.StatusCode != 401 {
+		t.Fatalf("prefix must not match a longer segment: got %d", resp.StatusCode)
+	}
 }
 
 func TestUnknownAndInternalPathsAre404(t *testing.T) {

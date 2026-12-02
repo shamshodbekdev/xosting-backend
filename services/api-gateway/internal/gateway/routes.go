@@ -42,6 +42,8 @@ var publicRules = []publicRule{
 	{method: http.MethodPost, path: "/api/v1/auth/token"},
 	{method: http.MethodPost, path: "/api/v1/auth/token/refresh"},
 	{method: http.MethodPost, path: "/api/v1/auth/token/verify"},
+	{method: http.MethodPost, path: "/api/v1/auth/password/reset"},
+	{method: http.MethodPost, path: "/api/v1/auth/password/reset/confirm"},
 	{path: "/api/v1/auth/admin", prefix: true},  // Django admin: session auth
 	{path: "/api/v1/auth/static", prefix: true}, // admin assets
 	{method: http.MethodGet, path: "/api/v1/billing/plans", prefix: true},
@@ -52,6 +54,8 @@ var publicRules = []publicRule{
 	{method: http.MethodPost, path: "/api/v1/payments/webhook", prefix: true},
 	{method: http.MethodGet, path: "/api/v1/domains/tlds"},
 	{method: http.MethodGet, path: "/api/v1/domains/availability"},
+	// Website chat for visitors: the session secret travels in X-Chat-Token.
+	{path: "/api/v1/support/chat/public", prefix: true},
 	// API documentation of every service.
 	{method: http.MethodGet, path: "/api/v1/auth/docs", prefix: true},
 	{method: http.MethodGet, path: "/api/v1/auth/schema", prefix: true},
@@ -73,6 +77,8 @@ var credentialRules = []publicRule{
 	{method: http.MethodPost, path: "/api/v1/auth/register"},
 	{method: http.MethodPost, path: "/api/v1/auth/token"},
 	{method: http.MethodPost, path: "/api/v1/auth/password/change"},
+	{method: http.MethodPost, path: "/api/v1/auth/password/reset"},
+	{method: http.MethodPost, path: "/api/v1/auth/password/reset/confirm"},
 }
 
 func matchesAny(rules []publicRule, r *http.Request) bool {
