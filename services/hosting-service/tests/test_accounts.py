@@ -101,6 +101,37 @@ def test_suspend_resume_terminate_lifecycle(
     assert ispmanager.users == {}
 
 
+def test_terminate_releases_mysql_before_deleting(client, staff_headers, customer_id, ispmanager):
+    account_id = _create(client, staff_headers, customer_id).json()["account"]["id"]
+    username = client.get(f"{URL}/{account_id}", headers=staff_headers).json()["panel_username"]
+
+    assert client.post(f"{URL}/{account_id}/suspend", headers=staff_headers).status_code == 200
+    assert client.post(f"{URL}/{account_id}/resume", headers=staff_headers).status_code == 200
+    assert "xosting.release_mysql" not in ispmanager.funcs()  # only terminate releases
+
+    response = client.delete(f"{URL}/{account_id}", headers=staff_headers)
+
+    assert response.json()["status"] == "terminated"
+    assert ispmanager.funcs()[-2:] == ["xosting.release_mysql", "user.delete"]
+    assert ispmanager.calls[-2]["elid"] == ispmanager.calls[-1]["elid"] == username
+
+
+def test_terminate_still_deletes_when_release_fails(client, staff_headers, customer_id, ispmanager):
+    """A panel without the xosting.net plugin must not block terminating accounts."""
+    account_id = _create(client, staff_headers, customer_id).json()["account"]["id"]
+    ispmanager.release_error = {
+        "$type": "missed",
+        "msg": [{"$": "function not found"}, {"$": "function not found"}],
+    }
+
+    response = client.delete(f"{URL}/{account_id}", headers=staff_headers)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "terminated"
+    assert ispmanager.funcs()[-2:] == ["xosting.release_mysql", "user.delete"]
+    assert ispmanager.users == {}
+
+
 def test_owner_can_reset_panel_password(
     client, staff_headers, customer_id, customer_headers, ispmanager
 ):

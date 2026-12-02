@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- xosting.net ISPmanager plugin: functions the platform calls through the panel API.
+     Installed by deploy/ispmanager/install-plugin.sh as
+     /usr/local/mgr5/etc/xml/ispmgr_mod_xosting.xml. -->
+<mgrdata>
+  <handler name="xosting_release_mysql" type="xml">
+    <func name="xosting.release_mysql"/>
+  </handler>
+</mgrdata>

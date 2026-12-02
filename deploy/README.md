@@ -62,6 +62,7 @@ All commands run from `/var/www/xosting-backend` as root.
 | Backup now | `deploy/xostingctl backup` |
 | Reinstall nginx config | `deploy/xostingctl nginx` (fills in `PUBLIC_IP` and `GATEWAY_PORT` from `.env`, runs `nginx -t`, reloads) |
 | Re-apply hosting plans | `deploy/ispmanager/presets.sh` |
+| Install/update the ISPmanager plugin | `deploy/ispmanager/install-plugin.sh` (restarts the panel core only if a file changed) |
 | MySQL Governor | `dbtop` (live usage per account), `dbctl list`, `dbctl list-restricted`, `dbctl unrestrict <account>` |
 | End-to-end check | `ADMIN_EMAIL=… ADMIN_PASSWORD=… deploy/tests/e2e-smoke.sh` (creates an `e2e-*@example.com` customer, see below) |
 | Anything else | `deploy/xostingctl compose <docker compose args>` |
@@ -256,6 +257,18 @@ Verified 2026-12-02 with a temporary Start account: 3 parallel CPU-bound queries
 restricted within 10 s; with the map in place they were held to about 10 % CPU in total,
 and the same query took 17.8 s unrestricted and 196.5 s restricted.
 
+**Terminating accounts.** ISPmanager's `user.delete` blocks in `lvectl delete <uid>` while
+Governor holds the account's queries in its LVE. The platform's terminate therefore first
+calls `func=xosting.release_mysql` (the xosting.net ISPmanager plugin,
+[`deploy/ispmanager/plugin`](ispmanager/plugin), installed by
+`deploy/ispmanager/install-plugin.sh`): it lifts the Governor restriction, kills the
+account's MySQL connections (MySQL users taken from the same map, built fresh), waits up to
+15 s for them to end, and logs to `/var/log/xosting-release-mysql.log`. Administrators only:
+plugin functions are otherwise callable by every panel user. If the call fails (for example
+a panel without the plugin), hosting-service logs a warning and still attempts the delete.
+Verified 2026-12-02: a restricted Start account with 3 running heavy queries was terminated
+through the platform in 9.4 s (before: `user.delete` hung for minutes).
+
 ### Disk quotas (not yet enforced)
 
 `/` is XFS mounted with `noquota`, so the plans' disk limits are not enforced and
@@ -346,11 +359,15 @@ Remove it afterwards: delete its rows (by `user_id`) from billing_db `billing_wa
 
 ## Known issues
 
-* An account cannot be deleted while MySQL Governor holds its queries in the account's
-  LVE: ISPmanager's `user.delete` (also behind the platform's terminate) waits in
-  `lvectl delete <uid>` until those queries end. Before deleting a restricted account,
-  kill its queries (`SELECT id FROM information_schema.processlist WHERE user LIKE
-  '<account>\_%'`, then `KILL <id>`) and `dbctl unrestrict <account>`.
+* Deleting an account **in the panel** (not through the platform) still blocks while MySQL
+  Governor holds its queries in the account's LVE (`lvectl delete <uid>` waits). Run
+  `mgrctl -m ispmgr xosting.release_mysql elid=<account>` first, as the platform's
+  terminate does.
+* Hosting orders for subdomains of `xosting.net` (e.g. `test.xosting.net`) fail with
+  "insufficient permissions to access the website": the ISPmanager account `xosting` owns
+  the `xosting.net` domain, and ISPmanager does not let another account create a
+  subdomain of it. Customer domains are not affected. For a platform test account use
+  another domain.
 * Terminating a hosting account deletes the ISPmanager user and its site, but ISPmanager
   leaves the site's DNS zone behind. Remove it in the panel (DNS management) or with
   `mgrctl -m ispmgr domain.delete elid=<domain>`.

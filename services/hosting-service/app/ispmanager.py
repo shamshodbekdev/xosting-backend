@@ -33,6 +33,16 @@ class ISPManagerUnavailable(ISPManagerError):
     """Transport-level failure (timeouts, 5xx); safe to retry."""
 
 
+def _error_message(error: dict[str, Any]) -> str:
+    """Text of a ``doc.error``. ``msg`` is usually ``{"$": text}``, but ISPmanager sends a
+    list of them when a plugin handler supplies its own message."""
+    msg = error.get("msg")
+    if isinstance(msg, list):
+        msg = msg[0] if msg else None
+    text = msg.get("$") if isinstance(msg, dict) else msg
+    return str(text or error.get("$type") or "unknown error").strip()
+
+
 class ISPManagerClient:
     def __init__(
         self,
@@ -78,7 +88,7 @@ class ISPManagerClient:
 
         error = doc.get("error")
         if error:
-            message = (error.get("msg") or {}).get("$") or error.get("$type") or "unknown error"
+            message = _error_message(error)
             logger.warning(
                 "ispmanager error",
                 extra={"func": func, "code": error.get("$type"), "detail": message},
@@ -103,6 +113,19 @@ class ISPManagerClient:
 
     async def delete_user(self, username: str) -> None:
         await self.call("user.delete", elid=username)
+
+    async def release_mysql(self, username: str) -> dict[str, Any]:
+        """Kill the account's MySQL connections and lift its MySQL Governor restriction.
+
+        ``xosting.release_mysql`` is a function of the xosting.net ISPmanager plugin
+        (deploy/ispmanager/plugin). ISPmanager's ``user.delete`` blocks while Governor
+        holds the account's queries in the account's LVE, so call this first.
+        """
+        doc = await self.call("xosting.release_mysql", elid=username)
+        return {
+            key: (doc.get(key) or {}).get("$") if isinstance(doc.get(key), dict) else doc.get(key)
+            for key in ("mysql_users", "restricted", "killed")
+        }
 
     async def list_users(self) -> list[dict[str, Any]]:
         doc = await self.call("user")

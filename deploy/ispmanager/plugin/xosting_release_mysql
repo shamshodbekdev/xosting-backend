@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# ISPmanager plugin handler for func=xosting.release_mysql (elid=<account>).
+#
+# Called by hosting-service right before user.delete when the platform terminates an
+# account. While MySQL Governor holds an account's queries in the account's LVE,
+# ISPmanager's user.delete blocks in "lvectl delete <uid>" until those queries end, so the
+# platform's call times out and the platform and the panel disagree about the account.
+# This handler lifts the Governor restriction and kills the account's MySQL connections,
+# then waits until none are left.
+#
+# Runs as root inside ISPmanager (installed by deploy/ispmanager/install-plugin.sh as
+# /usr/local/mgr5/addon/xosting_release_mysql). Admin callers only: custom functions are
+# callable by every panel user, and a customer must not kill another account's queries.
+# The environment holds the caller's credentials (PARAM_authinfo): never log it.
+set -uo pipefail
+export HOME=/root   # mysql reads /root/.my.cnf
+LOG=/var/log/xosting-release-mysql.log
+MAP_SCRIPT=/var/www/xosting-backend/deploy/ispmanager/dbgovernor-map.sh
+WAIT_SECONDS=15
+
+xml_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
+log() { printf '%s [%s] %s\n' "$(date -u +%FT%TZ)" "${AUTH_USER:-?}" "$*" >> "$LOG"; }
+fail() {  # fail <ISPmanager error type> <message>
+  log "refused account=${account:-?}: $2"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<doc><error type="%s"><msg>%s</msg></error></doc>\n' \
+    "$1" "$(printf '%s' "$2" | xml_escape)"
+  exit 0
+}
+
+[ "${AUTH_LEVEL:-0}" -ge 30 ] || fail access "xosting.release_mysql is for administrators only"
+account="${PARAM_elid:-}"
+[[ "$account" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || fail value "invalid account name"
+uid="$(id -u "$account" 2>/dev/null)" || fail missed "no such account: $account"
+[ "$uid" -ge 1000 ] || fail value "refusing system account: $account"
+
+# The account's MySQL users, from the same mapping MySQL Governor uses (built fresh, so a
+# database created after the last timer run is included).
+mapfile -t mysql_users < <("$MAP_SCRIPT" --dry-run 2>>"$LOG" |
+  awk -v a="$account" '$2 == a && $1 != a { print $1 }' | grep -E '^[A-Za-z0-9_.-]+$')
+
+restricted_before=no
+dbctl list-restricted 2>/dev/null | awk '{print $1}' | grep -qx "$account" && restricted_before=yes
+dbctl unrestrict "$account" >/dev/null 2>&1 || true
+
+connections() {  # ids of the account's MySQL connections
+  [ "${#mysql_users[@]}" -gt 0 ] || return 0
+  local in; in="$(printf "'%s'," "${mysql_users[@]}")"; in="${in%,}"
+  mysql -NBe "SELECT id FROM information_schema.processlist WHERE user IN ($in)"
+}
+
+killed=0
+for _ in $(seq "$WAIT_SECONDS"); do
+  ids="$(connections)" || fail exists "cannot read the MySQL process list"
+  [ -z "$ids" ] && break
+  for id in $ids; do
+    mysql -NBe "KILL CONNECTION $id" 2>/dev/null && killed=$((killed + 1))
+  done
+  # Governor may re-restrict from its averages while connections drain.
+  dbctl unrestrict "$account" >/dev/null 2>&1 || true
+  sleep 1
+done
+left="$(connections | wc -l)"
+dbctl unrestrict "$account" >/dev/null 2>&1 || true
+
+log "account=$account uid=$uid mysql_users=${mysql_users[*]:-none} restricted=$restricted_before killed=$killed left=$left"
+[ "$left" -eq 0 ] || fail exists "$left MySQL connection(s) of $account still running after ${WAIT_SECONDS}s"
+
+printf '<?xml version="1.0" encoding="UTF-8"?>\n<doc><ok/><account>%s</account><mysql_users>%s</mysql_users><restricted>%s</restricted><killed>%s</killed></doc>\n' \
+  "$account" "$(printf '%s' "${mysql_users[*]:-}" | xml_escape)" "$restricted_before" "$killed"

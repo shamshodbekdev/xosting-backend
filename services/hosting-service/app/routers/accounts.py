@@ -1,3 +1,4 @@
+import logging
 import uuid
 from typing import Annotated
 
@@ -10,10 +11,12 @@ from xosting_shared.security.fastapi import get_current_principal, require_staff
 
 from ..db import get_session, utcnow
 from ..events import emit
-from ..ispmanager import ISPManagerError
+from ..ispmanager import ISPManagerClient, ISPManagerError
 from ..models import AccountStatus, HostingAccount
 from ..provisioning import generate_password, generate_username, provision_account
 from ..schemas import AccountCreate, AccountCreated, AccountOut, Page, PasswordReset
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/hosting/accounts", tags=["hosting accounts"])
 
@@ -132,6 +135,28 @@ async def reset_password(
     return PasswordReset(password=password, panel_url=client.panel_url)
 
 
+async def _release_mysql(client: ISPManagerClient, username: str) -> None:
+    """Best effort before ``user.delete``: free the account's MySQL connections.
+
+    While MySQL Governor holds an account's queries in the account's LVE, ISPmanager's
+    ``user.delete`` blocks until they finish, our call times out and the panel deletes
+    the account later while we still show it as active. A failure here (for example a
+    panel without the xosting.net plugin) is logged, and the delete is still attempted.
+    """
+    try:
+        result = await client.release_mysql(username)
+    except ISPManagerError as exc:
+        logger.warning(
+            "could not release MySQL connections before terminate",
+            extra={"panel_username": username, "detail": str(exc)},
+        )
+        return
+    logger.info(
+        "released MySQL connections before terminate",
+        extra={"panel_username": username, **result},
+    )
+
+
 async def _transition(
     request: Request,
     session: AsyncSession,
@@ -146,6 +171,8 @@ async def _transition(
             status.HTTP_409_CONFLICT, f"Cannot {action} a {account.status} account."
         )
     client = request.app.state.ispmanager
+    if target == AccountStatus.TERMINATED:
+        await _release_mysql(client, account.panel_username)
     operation = {
         AccountStatus.SUSPENDED: client.suspend_user,
         AccountStatus.ACTIVE: client.resume_user,
