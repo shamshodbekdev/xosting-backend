@@ -56,6 +56,14 @@ var specs = map[string]Spec{
 			"other sessions were signed out. If this was not you, contact support immediately." + signature,
 		Telegram: "🔐 Your xosting.net password was changed. Not you? Contact support immediately.",
 	},
+	"user.password_reset_requested": {
+		Subject: "Parolni tiklash / Reset your password",
+		Email: "Assalomu alaykum, {{name .}}!\n\nxosting.net hisobingiz parolini tiklash so'raldi. Yangi parol " +
+			"o'rnatish uchun havolani oching ({{p . \"valid_minutes\"}} daqiqa amal qiladi):\n\n{{p . \"reset_url\"}}\n\n" +
+			"Agar buni siz so'ramagan bo'lsangiz, xatni e'tiborsiz qoldiring — parolingiz o'zgarmaydi.\n\n---\n\n" +
+			"Hi {{name .}},\n\nsomeone asked to reset the password of your xosting.net account. Open the link " +
+			"above within {{p . \"valid_minutes\"}} minutes to set a new one. If it was not you, ignore this email." + signature,
+	},
 	"invoice.created": {
 		Subject:  "New invoice {{p . \"number\"}}",
 		Email:    "Hi {{name .}},\n\ninvoice {{p . \"number\"}} for {{money .}} has been issued and is due on {{date (p . \"due_at\")}}." + signature,

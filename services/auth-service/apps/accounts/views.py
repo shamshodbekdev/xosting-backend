@@ -22,6 +22,8 @@ from .serializers import (
     BrowserLoginSerializer,
     ChangePasswordSerializer,
     LogoutSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     RegisterSerializer,
     UserContactSerializer,
     UserSerializer,
@@ -200,6 +202,59 @@ class ChangePasswordView(APIView):
             refresh = issue_refresh(user, remember=remember)
             session.set_refresh_cookie(response, client, str(refresh), remember=remember)
         return response
+
+
+class PasswordResetRequestView(APIView):
+    """Sends a one-hour reset link by email. Always answers 204, so it cannot be used to
+    find out which addresses have an account."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes: list = []
+    throttle_scope = "password"
+
+    @extend_schema(request=PasswordResetRequestSerializer, responses={204: None})
+    def post(self, request) -> Response:
+        from django.conf import settings
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].strip().lower()
+        user = User.objects.filter(email=email, is_active=True).first()
+        if user is not None:
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
+            token = default_token_generator.make_token(user)
+            publish_event(
+                "user.password_reset_requested",
+                user_id=str(user.id),
+                payload={
+                    "reset_url": f"{settings.PASSWORD_RESET_URL}?uid={uid}&token={token}",
+                    "valid_minutes": settings.PASSWORD_RESET_TIMEOUT // 60,
+                },
+            )
+            logger.info("password reset requested", extra={"user_id": str(user.id)})
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PasswordResetConfirmView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes: list = []
+    throttle_scope = "password"
+
+    @extend_schema(request=PasswordResetConfirmSerializer, responses={204: None})
+    @transaction.atomic
+    def post(self, request) -> Response:
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user: User = serializer.validated_data["user"]
+        user.set_password(serializer.validated_data["new_password"])  # also voids the link
+        user.save(update_fields=["password", "updated_at"])
+        revoke_sessions(user)
+        publish_event("user.password_changed", user_id=str(user.id), payload={"email": user.email})
+        logger.info("password reset", extra={"user_id": str(user.id)})
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class InternalUserContactView(generics.RetrieveAPIView):

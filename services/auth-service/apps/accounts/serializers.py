@@ -3,6 +3,7 @@ import logging
 
 from django.contrib.auth import password_validation
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenObtainSerializer
@@ -174,6 +175,36 @@ class ChangePasswordSerializer(serializers.Serializer):
     def validate_new_password(self, value: str) -> str:
         password_validation.validate_password(value, user=self.context["request"].user)
         return value
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate(self, attrs: dict) -> dict:
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_str
+        from django.utils.http import urlsafe_base64_decode
+
+        invalid = serializers.ValidationError(
+            {"token": "This password reset link is invalid or has expired."}
+        )
+        try:
+            user = User.objects.get(
+                pk=force_str(urlsafe_base64_decode(attrs["uid"])), is_active=True
+            )
+        except (User.DoesNotExist, ValueError, TypeError, OverflowError, DjangoValidationError):
+            raise invalid from None
+        if not default_token_generator.check_token(user, attrs["token"]):
+            raise invalid
+        password_validation.validate_password(attrs["new_password"], user=user)
+        attrs["user"] = user
+        return attrs
 
 
 class LogoutSerializer(serializers.Serializer):
