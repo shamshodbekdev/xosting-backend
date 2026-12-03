@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     hosting_server_name: str = "web-01.xosting.net"
     # every account gets <label>.<zone> (app/subdomains.py); DNS: *.<zone> A -> this server
     free_subdomain_zone: str = "xosting.net"
+    # public IPv4 of the hosting server: a site name gets a Let's Encrypt certificate once
+    # its DNS points here. Empty = no automatic certificates.
+    hosting_server_ip: str = ""
+    certificates_check_seconds: int = 300
     # the panel as customers' browsers reach it (one-click login); empty = ispmanager_url
     panel_public_url: str = ""
 

@@ -180,6 +180,25 @@ check "the site answers on its free address" 200 "$(answers "$FREE.xosting.net")
 curl -sS --max-time 15 --resolve "$FREE.xosting.net:80:82.23.250.213" "http://$FREE.xosting.net/" | grep -q "e2e-$TS" \
   && ok "it serves the customer's files" || bad "the free address does not serve the site"
 
+echo "== HTTPS: Let's Encrypt for the free address, then HTTP -> HTTPS"
+ISSUER=""
+for _ in $(seq 60); do  # issued in ~30 s; the redirect follows on the next check (<= 5 min)
+  ISSUER=$(echo | openssl s_client -connect 82.23.250.213:443 -servername "$FREE.xosting.net" 2>/dev/null \
+    | openssl x509 -noout -issuer 2>/dev/null)
+  [[ "$ISSUER" == *"Let's Encrypt"* ]] && break
+  sleep 5
+done
+[[ "$ISSUER" == *"Let's Encrypt"* ]] && ok "Let's Encrypt certificate" || bad "no Let's Encrypt certificate (${ISSUER:-none})"
+check "https answers with a valid certificate" 200 \
+  "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "https://$FREE.xosting.net/")"
+REDIRECT=""
+for _ in $(seq 70); do
+  REDIRECT=$(curl -sS -o /dev/null -w '%{redirect_url}' --max-time 15 "http://$FREE.xosting.net/")
+  [[ "$REDIRECT" == https://* ]] && break
+  sleep 5
+done
+[[ "$REDIRECT" == "https://$FREE.xosting.net"* ]] && ok "http redirects to https" || bad "no https redirect (${REDIRECT:-none})"
+
 echo "== the same name again: nearest free one offered"
 avail "$FREE" > /dev/null
 check "taken name" "false taken $FREE-2.xosting.net" "$(json .available) $(json .reason) $(json .free_subdomain)"

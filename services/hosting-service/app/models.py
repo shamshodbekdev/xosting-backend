@@ -40,5 +40,11 @@ class HostingAccount(TimestampMixin, Base):
         index=True,
     )
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Let's Encrypt on the main site (certificates.py): the ISPmanager certificate,
+    # the names it covers, and pending / issued / failed
+    ssl_cert: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    ssl_names: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ssl_state: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    ssl_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     provisioned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -28,6 +28,9 @@ class FakeISPManager:
         self.release_error: dict | None = None
         # error doc returned by func=xosting.apply_limits only (None = success)
         self.limits_error: dict | None = None
+        # Let's Encrypt: what sslcert reports for the last ordered certificate
+        self.cert_state = "processing"
+        self.certs = 0
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         params = {
@@ -49,6 +52,24 @@ class FakeISPManager:
             if params["username"] not in self.users:
                 return httpx.Response(200, json={"doc": {"error": {"$type": "missed"}}})
             self.users[params["username"]]["key"] = params["key"]
+        elif func == "letsencrypt.generate":
+            if params.get("sok") != "ok":
+                name = f"{params['domain_name']}_le{self.certs + 1}"
+                return httpx.Response(200, json={"doc": {"crtname": {"$": name}}})
+            self.certs += 1
+        elif func == "sslcert":
+            elem = {"key": {"$": f"le{self.certs}"}}
+            if self.cert_state == "processing":
+                elem["letsencrypt_processing"] = {"$": "on"}
+            else:
+                kind = "ssl_existing" if self.cert_state == "issued" else "ssl_selfsigned"
+                elem["type"] = {"$orig": kind, "$": kind}
+            elems = [
+                {**elem, "key": {"$": f"{c['domain_name']}_le{self.certs}"}}
+                for c in self.calls
+                if c["func"] == "letsencrypt.generate"
+            ][-1:]
+            return httpx.Response(200, json={"doc": {"elem": elems}})
         elif func == "user.delete":
             self.users.pop(params["elid"], None)
         elif func == "xosting.apply_limits":

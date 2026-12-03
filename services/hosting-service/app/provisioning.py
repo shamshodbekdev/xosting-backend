@@ -9,6 +9,7 @@ import string
 import uuid
 from typing import Any
 
+from . import certificates
 from .db import utcnow
 from .events import emit
 from .ispmanager import ISPManagerError
@@ -126,3 +127,5 @@ async def provision_account(state: Any, account_id: uuid.UUID, password: str) ->
                 "server": account.server,
             },
         )
+    # a free address points here already: its certificate is ordered right away
+    await certificates.sync_certificate(state, account_id)

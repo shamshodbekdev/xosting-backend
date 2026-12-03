@@ -11,6 +11,7 @@ from sqlalchemy import text
 from xosting_shared.fastapi_kit import health_router, install_error_handlers, install_observability
 from xosting_shared.logger import configure_logging
 
+from . import certificates
 from .config import Settings, get_settings
 from .consumer import BillingEventConsumer
 from .db import Base, create_engine, create_sessionmaker
@@ -52,16 +53,18 @@ def create_app(
             timeout=settings.ispmanager_timeout_seconds,
             verify_tls=settings.ispmanager_verify_tls,
         )
-        consumer_task = None
+        tasks = []
         if settings.billing_consumer_enabled:
-            consumer_task = asyncio.create_task(BillingEventConsumer(app.state).run())
+            tasks.append(asyncio.create_task(BillingEventConsumer(app.state).run()))
+            if settings.hosting_server_ip:
+                tasks.append(asyncio.create_task(certificates.run(app.state)))
         try:
             yield
         finally:
-            if consumer_task is not None:
-                consumer_task.cancel()
+            for task in tasks:
+                task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
-                    await consumer_task
+                    await task
             await app.state.ispmanager.aclose()
             await app.state.redis.aclose()
             await engine.dispose()

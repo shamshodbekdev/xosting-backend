@@ -43,6 +43,13 @@ def _error_message(error: dict[str, Any]) -> str:
     return str(text or error.get("$type") or "unknown error").strip()
 
 
+def _value(field: Any) -> str:
+    """``{"$": "x"}`` -> "x" (ISPmanager wraps every JSON value)."""
+    if isinstance(field, dict):
+        field = field.get("$")
+    return "" if field is None else str(field)
+
+
 class ISPManagerClient:
     def __init__(
         self,
@@ -162,6 +169,8 @@ class ISPManagerClient:
     ) -> None:
         """The account's site. ``aliases`` default to ``www.<domain>``."""
         names = [f"www.{domain}"] if aliases is None else aliases
+        # HTTPS from the start with a self-signed stand-in; certificates.py replaces it
+        # with Let's Encrypt as soon as the names point at this server
         await self.call(
             "webdomain.edit",
             sok="ok",
@@ -169,7 +178,51 @@ class ISPManagerClient:
             aliases=" ".join(names),
             owner=owner,
             email=email,
+            secure="on",
+            ssl_cert="selfsigned",
         )
+
+    async def redirect_to_https(self, owner: str, domain: str) -> None:
+        await self.call("webdomain.edit", su=owner, elid=domain, sok="ok", redirect_http="on")
+
+    # ---- certificates --------------------------------------------------------
+    async def issue_certificate(self, owner: str, site: str, names: list[str], email: str) -> str:
+        """Order a Let's Encrypt certificate for ``names`` of ``owner``'s site ``site``
+        and put it on the site once issued. ISPmanager validates and issues it in the
+        background (see certificate_state). Returns the certificate's name."""
+        form = await self.call("letsencrypt.generate", su=owner, domain_name=site)
+        name = _value(form.get("crtname")) or f"{site}_le"
+        await self.call(
+            "letsencrypt.generate",
+            su=owner,
+            sok="ok",
+            domain_name=site,
+            domain=" ".join(names),
+            crtname=name,
+            domain_type="web",
+            enable_cert="on",
+            email=email,
+            keylen="2048",
+        )
+        return name
+
+    async def certificate_state(self, owner: str, name: str) -> str:
+        """ "processing", "issued" or "failed" (also when the certificate is gone)."""
+        doc = await self.call("sslcert", su=owner)
+        for elem in doc.get("elem", []):
+            if _value(elem.get("key")) != name:
+                continue
+            if "on" in (
+                _value(elem.get("letsencrypt_processing")),
+                _value(elem.get("letsencrypt_verifying")),
+            ):
+                return "processing"
+            kind = elem.get("type")
+            kind = kind.get("$orig") if isinstance(kind, dict) else kind
+            return (
+                "issued" if (kind or _value(elem.get("cert_type"))) == "ssl_existing" else "failed"
+            )
+        return "failed"
 
     # ---- sessions ------------------------------------------------------------
     async def new_session_key(self, username: str, key: str) -> None:
