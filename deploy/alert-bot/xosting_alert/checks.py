@@ -673,6 +673,53 @@ def check_backup(ctx: Context) -> list[Finding]:
     return out
 
 
+def _env_value(path: str, key: str) -> str:
+    """One value from a KEY=value file (the rest, secrets included, is never kept)."""
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            name, sep, value = line.strip().partition("=")
+            if sep and name.strip() == key:
+                return value.strip().strip("'\"")
+    return ""
+
+
+def check_offsite(ctx: Context) -> list[Finding]:
+    """Backups copied off the server (S3): configured, recent and not failing."""
+    cfg = ctx.cfg
+    if not cfg.offsite_env:
+        raise SkipCheck("offsite_env is not set")
+    try:
+        configured = bool(_env_value(cfg.offsite_env, "S3_BUCKET"))
+    except FileNotFoundError:
+        configured = False
+    if not configured:
+        return [Finding("offsite-unconfigured", "warning",
+                        "☁️ Zaxira nusxalar hali serverdan tashqariga ko'chirilmayapti: "
+                        f"<code>{esc(cfg.offsite_env)}</code> faylida S3 sozlamalari bo'sh. "
+                        "Disk ishdan chiqsa, nusxalar ham yo'qoladi.")]
+    out = []
+    try:
+        with open(cfg.offsite_status, encoding="utf-8") as fh:
+            finished = float(json.load(fh)["finished"])
+    except (OSError, ValueError, KeyError):
+        finished = None
+    if finished is None:
+        out.append(Finding("offsite-age", "critical",
+                           "☁️ Zaxira nusxalar hali bir marta ham S3 ga ko'chirilmagan. "
+                           f"<code>journalctl -u {esc(cfg.offsite_unit)}</code>", need=2))
+    elif (age_h := (ctx.now - finished) / 3600) > cfg.offsite_max_age_hours:
+        out.append(Finding("offsite-age", "critical",
+                           f"☁️ Oxirgi muvaffaqiyatli S3 nusxasi {age_h:.0f} soat oldin "
+                           f"(chegara {cfg.offsite_max_age_hours:.0f} soat). "
+                           f"<code>journalctl -u {esc(cfg.offsite_unit)}</code>"))
+    _, result = ctx.run(["systemctl", "show", "-p", "Result", "--value", cfg.offsite_unit], 10)
+    if result.strip() not in ("success", ""):
+        out.append(Finding("offsite-failed", "critical",
+                           f"☁️ Zaxirani S3 ga ko'chirish xato bilan tugadi ({esc(result.strip())}). "
+                           f"<code>journalctl -u {esc(cfg.offsite_unit)}</code>"))
+    return out
+
+
 def _expiry_finding(key: str, what: str, expires: datetime, ctx: Context) -> Finding | None:
     days = (expires.timestamp() - ctx.now) / 86400
     if days > ctx.cfg.expiry_warn_days:
@@ -844,6 +891,7 @@ CHECKS: dict[str, tuple[Callable[[Context], list[Finding]], int]] = {
     "quota": (check_quota, 300),
     "lve": (check_lve, 300),
     "backup": (check_backup, 300),
+    "offsite": (check_offsite, 300),
     "tls": (check_tls, 3600),
     "dnsbl": (check_dnsbl, 3600),
     "licenses": (check_licenses, 21600),

@@ -306,6 +306,36 @@ class CheckFunctionsTest(unittest.TestCase):
         self.assertEqual([f.key for f in checks.check_backup(self.ctx(failed, backup_dir=d))],
                          ["failed"])
 
+    def offsite_files(self, bucket="b", finished=None):
+        d = tempfile.mkdtemp()
+        env, status = os.path.join(d, "offsite.env"), os.path.join(d, "last.json")
+        with open(env, "w") as fh:
+            fh.write(f"S3_SECRET_ACCESS_KEY=secret\nS3_BUCKET={bucket}\n")
+        if finished is not None:
+            with open(status, "w") as fh:
+                json.dump({"finished": finished}, fh)
+        return {"offsite_env": env, "offsite_status": status}
+
+    def test_offsite_unconfigured_is_a_warning(self):
+        ok = fake_run({"systemctl show": (0, "\n")})
+        [f] = checks.check_offsite(self.ctx(ok, **self.offsite_files(bucket="")))
+        self.assertEqual((f.key, f.severity), ("offsite-unconfigured", "warning"))
+        [f] = checks.check_offsite(self.ctx(ok, offsite_env="/nonexistent/offsite.env"))
+        self.assertEqual(f.key, "offsite-unconfigured")
+        self.assertNotIn("secret", f.text)
+
+    def test_offsite_age_and_failure(self):
+        ok = fake_run({"systemctl show": (0, "success\n")})
+        now = 1_800_000_000.0
+        self.assertEqual(checks.check_offsite(self.ctx(ok, **self.offsite_files(finished=now - 3600))), [])
+        [f] = checks.check_offsite(self.ctx(ok, **self.offsite_files(finished=now - 40 * 3600)))
+        self.assertEqual((f.key, f.severity), ("offsite-age", "critical"))
+        [f] = checks.check_offsite(self.ctx(ok, **self.offsite_files()))
+        self.assertIn("bir marta ham", f.text)
+        failed = fake_run({"systemctl show": (0, "exit-code\n")})
+        keys = [f.key for f in checks.check_offsite(self.ctx(failed, **self.offsite_files(finished=now)))]
+        self.assertEqual(keys, ["offsite-failed"])
+
     def test_quota_off_and_not_permanent(self):
         run = fake_run({"findmnt": (0, "rw,noquota\n")})
         self.assertEqual([f.key for f in checks.check_quota(self.ctx(run))], ["off"])

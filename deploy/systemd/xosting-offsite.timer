@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy the xosting.net backups off the server every night
+
+[Timer]
+# after ISPmanager's backup (03:00) and xosting-backup (03:15)
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -42,6 +42,8 @@ class Config:
     expiry_warn_days: float = 14
     expiry_crit_days: float = 3
     backup_max_age_hours: float = 26
+    # the last successful offsite (S3) copy may be at most this old
+    offsite_max_age_hours: float = 30
     lve_faults_per_hour: int = 100
     quota_warn_pct: float = 90
     # a top-up waiting for staff (HUMO receipt) longer than this is reported
@@ -60,6 +62,10 @@ class Config:
     domains: list[str] = field(default_factory=list)
     backup_dir: str = "/var/backups/xosting"
     backup_unit: str = "xosting-backup.service"
+    # offsite copy (deploy/backup/xosting-offsite.sh); empty offsite_env = not watched
+    offsite_env: str = "/etc/xosting-offsite/offsite.env"
+    offsite_status: str = "/var/lib/xosting-offsite/last-success.json"
+    offsite_unit: str = "xosting-offsite.service"
     quota_expected: bool = True
     quota_mount: str = "/"
     sshd_paths: list[str] = field(default_factory=list)
@@ -138,6 +144,9 @@ def load(path: str = CONFIG_FILE, token: str | None = None) -> Config:
     cfg.domains = _words(ch.get("domains", ""))
     cfg.backup_dir = ch.get("backup_dir", cfg.backup_dir)
     cfg.backup_unit = ch.get("backup_unit", cfg.backup_unit)
+    cfg.offsite_env = ch.get("offsite_env", cfg.offsite_env).strip()
+    cfg.offsite_status = ch.get("offsite_status", cfg.offsite_status)
+    cfg.offsite_unit = ch.get("offsite_unit", cfg.offsite_unit)
     cfg.quota_expected = ch.getboolean("quota_expected", True)
     cfg.quota_mount = ch.get("quota_mount", "/")
     cfg.sshd_paths = _words(ch.get("sshd_paths", "/etc/ssh/sshd_config /etc/ssh/sshd_config.d"))

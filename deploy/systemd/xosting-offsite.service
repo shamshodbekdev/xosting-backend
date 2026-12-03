@@ -1,0 +1,11 @@
+[Unit]
+Description=xosting.net: copy backups off the server (encrypted, S3)
+After=network-online.target xosting-backup.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/var/www/xosting-backend/deploy/backup/xosting-offsite.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=6h

@@ -545,8 +545,26 @@ own backup** (presets have `backup=on` except Start): full copies to `/var/backu
 at 03:00, last 7 kept (`/usr/local/mgr5/etc/backup.conf`; reports in
 `/usr/local/mgr5/var/backup2_report/`). First run verified 2026-12-02 (full, 12 MB).
 
-**Backups are on the same disk as the data.** Copy them off the host, e.g. a nightly
-`rsync -a /var/backups/xosting/ backup@other-host:xosting/` or an object-storage sync.
+### Offsite copy (S3)
+
+`xosting-offsite.timer` (04:30, after both backups) runs `deploy/backup/xosting-offsite.sh`:
+`/var/backups/xosting` → `platform/` and ISPmanager's `/var/backup` → `hosting/` in an
+S3-compatible bucket (Backblaze B2, Cloudflare R2, Wasabi, …). Files are encrypted on the
+server before upload (rclone crypt: contents and names), every upload is verified with
+`rclone cryptcheck`, and offsite copies older than `OFFSITE_RETENTION_DAYS` (30) are deleted.
+
+Setup: `deploy/backup/install-offsite.sh` (installs rclone and the timer, creates
+`/etc/xosting-offsite/offsite.env` with fresh `CRYPT_PASSWORD`/`CRYPT_SALT`), then fill in the
+`S3_*` values and run `systemctl start xosting-offsite.service` once. **Keep a copy of the two
+CRYPT values outside this server** — without them the offsite copies cannot be decrypted.
+The alert bot warns while S3 is not configured and alerts when the last good copy is older
+than `offsite_max_age_hours` (30) or the run failed.
+
+    deploy/backup/xosting-offsite.sh list                       # what is stored
+    deploy/backup/xosting-offsite.sh restore platform/<timestamp> /root/restore
+    deploy/backup/xosting-offsite.sh restore hosting /root/restore-hosting
+
+On a new server: copy `offsite.env` back to `/etc/xosting-offsite/`, install rclone, restore.
 
 ### Restore
 
