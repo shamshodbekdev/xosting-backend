@@ -1,0 +1,29 @@
+# @xosting_webhook_bot — Telegram version of bot.xosting.net (services/webhook-bot).
+# Added by deploy/xostingctl when WEBHOOK_BOT_TOKEN is set in .env.
+# Telegram -> nginx https://bot.xosting.net/tg/webhook -> 127.0.0.1:${WEBHOOK_BOT_PORT} -> :8080
+# Own database webhook_bot_db (role webhook_bot_user, `deploy/xostingctl webhook-bot-db`),
+# Redis DB 4. Token encryption key WEBHOOK_BOT_ENC_KEY lives only in .env.
+services:
+  webhook-bot:
+    build: { context: .., dockerfile: infrastructure/docker/webhook-bot.Dockerfile, target: runtime }
+    image: ${REGISTRY:-ghcr.io/shamshodbekdev}/xosting-webhook-bot:${TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      WEBHOOK_BOT_TOKEN: ${WEBHOOK_BOT_TOKEN:?}
+      WEBHOOK_BOT_OWNER_ID: ${WEBHOOK_BOT_OWNER_ID:-6586600123}
+      WEBHOOK_BOT_ADMIN_IDS: ${WEBHOOK_BOT_ADMIN_IDS:-8993053917}
+      WEBHOOK_BOT_DATABASE_URL: postgresql://webhook_bot_user:${WEBHOOK_BOT_DB_PASSWORD:?}@postgres:5432/webhook_bot_db
+      WEBHOOK_BOT_REDIS_URL: redis://redis:6379/4
+      WEBHOOK_BOT_ENC_KEY: ${WEBHOOK_BOT_ENC_KEY:?}
+      WEBHOOK_BOT_SECRET: ${WEBHOOK_BOT_SECRET:?}
+      WEBHOOK_BOT_PUBLIC_URL: ${WEBHOOK_BOT_PUBLIC_URL:-https://bot.xosting.net/tg/webhook}
+    ports: ["127.0.0.1:${WEBHOOK_BOT_PORT:-8095}:8080"]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [backend]

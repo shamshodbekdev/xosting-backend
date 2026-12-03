@@ -36,6 +36,7 @@ Internet ──443──> nginx (ISPmanager's; TLS, rate limits, security header
                     ├─ admin.xosting.net  -> 127.0.0.1:3003 admin-web
                     ├─ my.xosting.net     -> 127.0.0.1:3004 my-web
                     ├─ api.xosting.net    -> 127.0.0.1:8088 api-gateway (REST + /ws/)
+                    ├─ bot.xosting.net    -> static files; /tg/webhook -> 127.0.0.1:8095 webhook-bot
                     │                          └─ auth / billing (+worker, beat) / hosting /
                     │                             domain / support / notification services
                     │                             PostgreSQL 17, Redis 7, Mailpit
@@ -664,6 +665,78 @@ deploy/xostingctl nginx      # installs conf.d/xosting-bot.conf.inc (placeholder
   @Sinov73bot: 62/62 passed.
 * After changing `allowed_updates` or the getMe fields in a new Bot API version, update
   `UPDATE_TYPES` / `FIELDS` in `assets/i18n.js`. Unknown fields are still shown.
+
+## @xosting_webhook_bot (Telegram version of bot.xosting.net)
+
+`services/webhook-bot` (aiogram 3.34, webhook mode). Compose overlay
+`infrastructure/docker-compose.webhook-bot.yml`, added by `deploy/xostingctl` when
+`WEBHOOK_BOT_TOKEN` is set. Container `xosting-webhook-bot-1`, port `127.0.0.1:8095`.
+
+```
+Telegram ──POST──> nginx https://bot.xosting.net/tg/webhook (Telegram IP ranges only)
+                     └─> 127.0.0.1:8095 webhook-bot (checks X-Telegram-Bot-Api-Secret-Token)
+                           ├─ PostgreSQL webhook_bot_db (role webhook_bot_user)
+                           └─ Redis DB 4 (FSM, 10-minute token sessions, rate limits)
+alert bot ──> https://bot.xosting.net/tg/healthz (server's own IP only): 200, or 503 if
+              PostgreSQL, Redis or our webhook (wrong URL, delivery errors, >100 pending) is bad
+```
+
+**.env** (never print it): `WEBHOOK_BOT_TOKEN`, `WEBHOOK_BOT_SECRET` (webhook secret header),
+`WEBHOOK_BOT_ENC_KEY` (Fernet key for saved tokens: comma-separate a new key in front to rotate),
+`WEBHOOK_BOT_DB_PASSWORD`, `WEBHOOK_BOT_OWNER_ID=6586600123` (owner: manages admins),
+`WEBHOOK_BOT_ADMIN_IDS=8993053917` (seeded once; later changes are made in the panel), `WEBHOOK_BOT_PORT=8095`.
+The encryption key exists only in .env: a database dump or backup alone reveals no token.
+**Back the key up separately**; without it saved tokens cannot be decrypted (users just enter them again).
+
+```bash
+deploy/xostingctl webhook-bot-db                                   # create database + role (idempotent)
+deploy/xostingctl compose build webhook-bot && deploy/xostingctl compose up -d --no-deps webhook-bot
+deploy/xostingctl logs webhook-bot
+curl -s https://bot.xosting.net/tg/healthz                         # {"ok": true, "postgres": true, ...}
+deploy/tests/webhook-bot-tests.sh       # ruff + 58 tests (wizards, admin access, token deletion,
+                                        # encryption, broadcast) on a throwaway database
+deploy/tests/webhook-bot-live.sh        # live, through the real webhook, with /root/test-bot-token.txt
+```
+
+On start the bot sets its own webhook (`message`, `callback_query`, `my_chat_member`) and its
+commands (`/start`, `/help`, `/lang`; `/panel` only in admins' chats).
+
+**Users** (private chats only; the bot leaves groups and channels): language → menu (Set webhook,
+Delete webhook, Bot info, Webhook info, My bots, Help, Language, links to bot.xosting.net and
+xosting.net). Set webhook is a wizard: token → URL (HTTPS, ports 443/80/88/8443) → options
+(drop_pending_updates, allowed_updates checklist with keep/default/custom, max_connections
+presets, secret_token generate/own/none) → confirm → result. Delete asks for confirmation with a
+drop_pending toggle. Info screens show every field, Tashkent time, highlighted errors with the
+website's explanations (`app/site_texts.json`, exported from the site's `i18n.js`; the test script
+fails if they drift) and a refresh button. One panel message per user is edited in place.
+
+**Tokens**: every message containing anything token-shaped is deleted the moment it arrives,
+before any other check (also from blocked or rate-limited users). Without "My bots" the token
+lives only in Redis, encrypted, for a fixed 10 minutes. "My bots" is off by default; when on,
+tokens are stored Fernet-encrypted in `saved_bots.token_enc` and shown only as `123…:••••abcd`;
+turning it off deletes them. FSM data never contains a token. Logs pass through a formatter that
+replaces anything token-shaped with `<token-redacted>` (tracebacks included); the error table
+stores redacted text only. No admin screen or export reads `token_enc`.
+
+**Limits**: per user 60 requests/minute and 15 per 5 seconds by default (panel → Settings); one
+"slow down" a minute, then silence. Admins are exempt. Stale button presses (bot restarted) are
+tolerated instead of failing the action.
+
+**Admin panel** (`/panel`; anyone else gets no reply at all; admin texts in Uzbek): statistics
+(users today/7/30 days, active, operations by type, success/error rate), users (search by ID or
+@username, view, block/unblock; admins cannot be blocked), broadcast (text/photo/video + URL
+buttons `Text | https://…`, preview, confirm, live progress, cancel, ~25 msg/s with flood-wait
+retries, delivered/blocked/failed report; one at a time, interrupted ones marked at restart),
+mandatory subscription (off by default; the bot must be an admin of each channel), settings
+(maintenance mode, welcome text per language, promo text, rate limits), error log (redacted),
+CSV export of users (no tokens, formula-safe), admins (owner only).
+
+Verified on 2026-12-03: 58/58 tests; live run through the real webhook as the owner's account
+with @Sinov73bot 27/27 (every wizard step and the real effect at Telegram, edit-in-place,
+encrypted session and saved tokens, admin screens, broadcast to the owner only, no errors, no
+token-shaped string in the logs). The live script deletes its chat messages and restores
+everything it changed. Alert bot: `xosting-webhook-bot-1` in `expected_containers`,
+`https://bot.xosting.net/tg/healthz` in `https_urls`.
 
 ## Emergency alert bot
 

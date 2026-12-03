@@ -1,0 +1,654 @@
+{
+ "source": "deploy/bot-site/public/assets/i18n.js",
+ "rules": [
+  {
+   "re": "^Unauthorized|^401\\b",
+   "flags": "i",
+   "key": "unauthorized",
+   "only": null
+  },
+  {
+   "re": "Not Found",
+   "flags": "i",
+   "key": "notFoundToken",
+   "only": "api"
+  },
+  {
+   "re": "Too Many Requests|retry after",
+   "flags": "i",
+   "key": "flood",
+   "only": null
+  },
+  {
+   "re": "HTTPS url must be provided|An HTTPS URL must be provided",
+   "flags": "i",
+   "key": "httpsOnly",
+   "only": null
+  },
+  {
+   "re": "ports? 80, 88, 443 or 8443|only on ports",
+   "flags": "i",
+   "key": "badPort",
+   "only": null
+  },
+  {
+   "re": "IP address .* is reserved|reserved IP|private",
+   "flags": "i",
+   "key": "privateIp",
+   "only": null
+  },
+  {
+   "re": "Failed to resolve host|Name or service not known|No address associated|host not found|resolve",
+   "flags": "i",
+   "key": "dns",
+   "only": null
+  },
+  {
+   "re": "secret token contains unallowed",
+   "flags": "i",
+   "key": "secretChars",
+   "only": null
+  },
+  {
+   "re": "Wrong response from the webhook: 30[1278]",
+   "flags": "i",
+   "key": "redirect",
+   "only": null
+  },
+  {
+   "re": "Wrong response from the webhook: 40[13]",
+   "flags": "i",
+   "key": "forbidden",
+   "only": null
+  },
+  {
+   "re": "Wrong response from the webhook: 404",
+   "flags": "i",
+   "key": "http404",
+   "only": null
+  },
+  {
+   "re": "Wrong response from the webhook: 405",
+   "flags": "i",
+   "key": "http405",
+   "only": null
+  },
+  {
+   "re": "Wrong response from the webhook: 413",
+   "flags": "i",
+   "key": "http413",
+   "only": null
+  },
+  {
+   "re": "Wrong response from the webhook: 429",
+   "flags": "i",
+   "key": "http429",
+   "only": null
+  },
+  {
+   "re": "Wrong response from the webhook: 500",
+   "flags": "i",
+   "key": "http500",
+   "only": null
+  },
+  {
+   "re": "Wrong response from the webhook: 50[24]",
+   "flags": "i",
+   "key": "http502",
+   "only": null
+  },
+  {
+   "re": "Wrong response from the webhook: 503",
+   "flags": "i",
+   "key": "http503",
+   "only": null
+  },
+  {
+   "re": "Wrong response from the webhook",
+   "flags": "i",
+   "key": "httpOther",
+   "only": null
+  },
+  {
+   "re": "certificate has expired|certificate expired",
+   "flags": "i",
+   "key": "sslExpired",
+   "only": null
+  },
+  {
+   "re": "hostname mismatch|doesn't match|does not match|IP address mismatch",
+   "flags": "i",
+   "key": "sslHost",
+   "only": null
+  },
+  {
+   "re": "wrong version number|unknown protocol|http request|plain HTTP",
+   "flags": "i",
+   "key": "sslPlain",
+   "only": null
+  },
+  {
+   "re": "self[- ]signed|unable to get local issuer|certificate verify failed|unable to verify|certificate chain",
+   "flags": "i",
+   "key": "sslVerify",
+   "only": null
+  },
+  {
+   "re": "SSL|TLS|handshake",
+   "flags": "i",
+   "key": "sslGeneric",
+   "only": null
+  },
+  {
+   "re": "Connection refused",
+   "flags": "i",
+   "key": "refused",
+   "only": null
+  },
+  {
+   "re": "Connection reset",
+   "flags": "i",
+   "key": "reset",
+   "only": null
+  },
+  {
+   "re": "No route to host|Network is unreachable|Host is unreachable",
+   "flags": "i",
+   "key": "unreachable",
+   "only": null
+  },
+  {
+   "re": "Read timeout expired|timed out|timeout",
+   "flags": "i",
+   "key": "timeout",
+   "only": null
+  },
+  {
+   "re": "bad webhook",
+   "flags": "i",
+   "key": "badWebhook",
+   "only": null
+  }
+ ],
+ "errors": {
+  "uz": {
+   "unauthorized": [
+    "Token notoʻgʻri yoki bekor qilingan.",
+    "@BotFather → /mybots → botingiz → API Token boʻlimidan joriy tokenni nusxalang. Agar “Revoke” qilingan boʻlsa, eski token boshqa ishlamaydi."
+   ],
+   "notFoundToken": [
+    "Telegram bunday tokenni tanimadi.",
+    "Token toʻliq va boʻshliqsiz nusxalanganini tekshiring (ID, ikki nuqta va 35 belgi)."
+   ],
+   "flood": [
+    "Juda koʻp soʻrov yuborildi (flood limit).",
+    "Javobdagi retry_after soniya kuting va keyin qayta urinib koʻring."
+   ],
+   "httpsOnly": [
+    "Telegram faqat HTTPS manzilga yuboradi.",
+    "URL https:// bilan boshlansin va serveringizda haqiqiy SSL sertifikat boʻlsin (masalan, Let's Encrypt — xosting.net hostingida bepul)."
+   ],
+   "badPort": [
+    "Bu port qoʻllab-quvvatlanmaydi.",
+    "Faqat 443, 80, 88 yoki 8443 portlaridan foydalaning. Odatda port koʻrsatilmaydi (443)."
+   ],
+   "privateIp": [
+    "Domen ichki (lokal yoki rezerv) IP manzilga qaraydi.",
+    "Domen DNS yozuvi (A/AAAA) serveringizning ommaviy IP manziliga qarashi kerak. localhost, 127.0.0.1, 192.168.x.x, 10.x.x.x kabi manzillar ishlamaydi."
+   ],
+   "dns": [
+    "Telegram domeningizni topa olmadi (DNS).",
+    "Domenning A yozuvi mavjudligini va toʻgʻri IP ga qarashini tekshiring (masalan, dnschecker.org). Domen yangi boʻlsa, DNS tarqalishini kuting. Kerak boʻlsa ip_address maydonini ishlating."
+   ],
+   "secretChars": [
+    "secret_token ruxsat etilmagan belgilarga ega.",
+    "Faqat A–Z, a–z, 0–9, _ va - belgilarini ishlating yoki “Yaratish” tugmasini bosing."
+   ],
+   "sslExpired": [
+    "Serveringiz SSL sertifikatining muddati tugagan.",
+    "Sertifikatni yangilang (Let's Encrypt uchun certbot renew yoki hosting panelidagi SSL boʻlimi) va veb-serverni qayta yuklang."
+   ],
+   "sslHost": [
+    "Sertifikat boshqa domen uchun berilgan.",
+    "Webhook URL dagi domen sertifikatda (CN/SAN) boʻlishi kerak. Shu domen uchun alohida sertifikat oling."
+   ],
+   "sslPlain": [
+    "Bu portda HTTPS emas, oddiy HTTP ishlayapti.",
+    "Veb-serverda shu port uchun SSL yoqilganini tekshiring (nginx: listen 443 ssl). 80-port odatda HTTPS emas — 443 dan foydalaning."
+   ],
+   "sslVerify": [
+    "Telegram SSL sertifikatingizga ishonmadi.",
+    "Ishonchli sertifikat (Let's Encrypt) oʻrnating va toʻliq zanjirni bering (nginx: fullchain.pem). Self-signed sertifikat boʻlsa, uni setWebhook da “sertifikat” maydoni orqali yuklang."
+   ],
+   "sslGeneric": [
+    "SSL/TLS ulanishida xato.",
+    "Sertifikat, toʻliq zanjir va TLS 1.2+ yoqilganini tekshiring. SSL Labs (ssllabs.com/ssltest) bilan sinab koʻring."
+   ],
+   "refused": [
+    "Server ulanishni rad etdi: shu portda hech narsa tinglamayapti.",
+    "Veb-server ishlab turganini, port ochiqligini (firewall) va URL dagi port toʻgʻriligini tekshiring."
+   ],
+   "reset": [
+    "Server ulanishni uzib qoʻydi.",
+    "Firewall/WAF Telegram IP manzillarini (149.154.160.0/20, 91.108.4.0/22) bloklamayotganini va SSL sozlamasini tekshiring."
+   ],
+   "unreachable": [
+    "Serverga tarmoq orqali yetib boʻlmadi.",
+    "Server yoqilganini, IP toʻgʻriligini va firewall Telegram IP manzillarini oʻtkazishini tekshiring."
+   ],
+   "timeout": [
+    "Server oʻz vaqtida javob bermadi (timeout).",
+    "Webhook darhol 200 OK qaytarsin, ogʻir ishlarni esa navbat/fon jarayoniga oʻtkazing. Server va bot kodida uzoq kutishlar yoʻqligini tekshiring."
+   ],
+   "redirect": [
+    "Server yoʻnaltirish (3xx redirect) qaytardi; Telegram unga ergashmaydi.",
+    "Aniq yakuniy URL ni kiriting: http→https, www yoki oxiridagi “/” farqlarini tekshiring."
+   ],
+   "forbidden": [
+    "Server soʻrovni rad etdi (401/403).",
+    "Secret token tekshiruvi, .htaccess, basic auth yoki WAF Telegram soʻrovlarini bloklamayotganini tekshiring. secret_token serverdagi qiymat bilan bir xil boʻlsin."
+   ],
+   "http404": [
+    "Server bu manzilni topmadi (404).",
+    "URL yoʻli toʻgʻriligini tekshiring: fayl/route mavjudmi, katta-kichik harflar mosmi."
+   ],
+   "http405": [
+    "Server POST soʻrovni qabul qilmaydi (405).",
+    "Webhook manzili POST soʻrovni qabul qilishi kerak; route faqat GET uchun yozilgan boʻlishi mumkin."
+   ],
+   "http413": [
+    "Soʻrov hajmi server limitidan katta (413).",
+    "Veb-server limitini oshiring (nginx: client_max_body_size)."
+   ],
+   "http429": [
+    "Serveringiz Telegramga “juda koʻp soʻrov” (429) deb javob berdi.",
+    "Rate limit yoki WAF Telegram IP manzillarini cheklamasin."
+   ],
+   "http500": [
+    "Bot kodida xato (500).",
+    "Server/PHP/Python xato loglarini koʻring. Xato tuzatilmaguncha Telegram yangilanishni qayta-qayta yuboradi; kerak boʻlsa drop_pending_updates bilan navbatni tozalang."
+   ],
+   "http502": [
+    "Proksi orqasidagi bot ilovasi ishlamayapti (502/504).",
+    "Bot jarayoni (gunicorn, node, php-fpm) ishlayotganini va nginx toʻgʻri portga proksi qilayotganini tekshiring."
+   ],
+   "http503": [
+    "Server vaqtincha ishlamayapti (503).",
+    "Server yuklamasi, texnik ishlar rejimi yoki resurs limitlarini tekshiring."
+   ],
+   "httpOther": [
+    "Server 2xx boʻlmagan javob qaytardi.",
+    "Webhook har doim 200 OK qaytarishi kerak. Server loglarida shu soʻrovni toping."
+   ],
+   "badWebhook": [
+    "Telegram webhook manzilini qabul qilmadi.",
+    "URL, port, DNS va SSL ni tekshiring; xato matni aniq sababni koʻrsatadi."
+   ]
+  },
+  "ru": {
+   "unauthorized": [
+    "Токен неверный или отозван.",
+    "Скопируйте актуальный токен в @BotFather → /mybots → ваш бот → API Token. Если делали «Revoke», старый токен больше не работает."
+   ],
+   "notFoundToken": [
+    "Telegram не распознал этот токен.",
+    "Проверьте, что токен скопирован целиком и без пробелов (ID, двоеточие и 35 символов)."
+   ],
+   "flood": [
+    "Слишком много запросов (flood limit).",
+    "Подождите retry_after секунд из ответа и повторите."
+   ],
+   "httpsOnly": [
+    "Telegram отправляет запросы только на HTTPS.",
+    "URL должен начинаться с https://, а на сервере нужен действующий SSL-сертификат (например, Let's Encrypt — бесплатно на хостинге xosting.net)."
+   ],
+   "badPort": [
+    "Этот порт не поддерживается.",
+    "Используйте только 443, 80, 88 или 8443. Обычно порт не указывают (443)."
+   ],
+   "privateIp": [
+    "Домен указывает на внутренний (локальный или зарезервированный) IP.",
+    "A/AAAA-запись домена должна указывать на публичный IP сервера. localhost, 127.0.0.1, 192.168.x.x, 10.x.x.x не подойдут."
+   ],
+   "dns": [
+    "Telegram не смог найти ваш домен (DNS).",
+    "Проверьте, что A-запись существует и указывает на нужный IP (например, dnschecker.org). Для нового домена дождитесь обновления DNS. При необходимости укажите ip_address."
+   ],
+   "secretChars": [
+    "В secret_token недопустимые символы.",
+    "Используйте только A–Z, a–z, 0–9, _ и - или нажмите «Сгенерировать»."
+   ],
+   "sslExpired": [
+    "Срок действия SSL-сертификата сервера истёк.",
+    "Обновите сертификат (certbot renew или раздел SSL в панели хостинга) и перезагрузите веб-сервер."
+   ],
+   "sslHost": [
+    "Сертификат выдан для другого домена.",
+    "Домен из URL webhook должен быть в сертификате (CN/SAN). Выпустите сертификат для этого домена."
+   ],
+   "sslPlain": [
+    "На этом порту работает обычный HTTP, а не HTTPS.",
+    "Проверьте, что для порта включён SSL (nginx: listen 443 ssl). Порт 80 обычно не HTTPS — используйте 443."
+   ],
+   "sslVerify": [
+    "Telegram не доверяет вашему SSL-сертификату.",
+    "Установите доверенный сертификат (Let's Encrypt) с полной цепочкой (nginx: fullchain.pem). Для самоподписанного — загрузите его через поле «сертификат» в setWebhook."
+   ],
+   "sslGeneric": [
+    "Ошибка SSL/TLS-соединения.",
+    "Проверьте сертификат, полную цепочку и поддержку TLS 1.2+. Протестируйте в SSL Labs (ssllabs.com/ssltest)."
+   ],
+   "refused": [
+    "Сервер отклонил соединение: на этом порту ничего не слушает.",
+    "Проверьте, что веб-сервер запущен, порт открыт в firewall и порт в URL верный."
+   ],
+   "reset": [
+    "Сервер оборвал соединение.",
+    "Проверьте, что firewall/WAF не блокирует IP Telegram (149.154.160.0/20, 91.108.4.0/22), и настройки SSL."
+   ],
+   "unreachable": [
+    "Сервер недоступен по сети.",
+    "Проверьте, что сервер включён, IP верный и firewall пропускает IP Telegram."
+   ],
+   "timeout": [
+    "Сервер не ответил вовремя (timeout).",
+    "Webhook должен сразу отвечать 200 OK, а тяжёлую работу выполнять в очереди/фоне. Проверьте долгие ожидания в коде."
+   ],
+   "redirect": [
+    "Сервер вернул редирект (3xx); Telegram по нему не переходит.",
+    "Укажите точный конечный URL: проверьте http→https, www и завершающий «/»."
+   ],
+   "forbidden": [
+    "Сервер отклонил запрос (401/403).",
+    "Проверьте проверку secret token, .htaccess, basic auth и WAF. secret_token должен совпадать со значением на сервере."
+   ],
+   "http404": [
+    "Сервер не нашёл этот адрес (404).",
+    "Проверьте путь URL: существует ли файл/маршрут, совпадает ли регистр букв."
+   ],
+   "http405": [
+    "Сервер не принимает POST (405).",
+    "Адрес webhook должен принимать POST; возможно, маршрут объявлен только для GET."
+   ],
+   "http413": [
+    "Запрос больше лимита сервера (413).",
+    "Увеличьте лимит веб-сервера (nginx: client_max_body_size)."
+   ],
+   "http429": [
+    "Ваш сервер ответил Telegram «слишком много запросов» (429).",
+    "Rate limit или WAF не должны ограничивать IP Telegram."
+   ],
+   "http500": [
+    "Ошибка в коде бота (500).",
+    "Посмотрите логи сервера/PHP/Python. Пока ошибка не исправлена, Telegram будет повторять доставку; при необходимости очистите очередь через drop_pending_updates."
+   ],
+   "http502": [
+    "Приложение бота за прокси не работает (502/504).",
+    "Проверьте, что процесс бота (gunicorn, node, php-fpm) запущен и nginx проксирует на правильный порт."
+   ],
+   "http503": [
+    "Сервер временно недоступен (503).",
+    "Проверьте нагрузку, режим обслуживания или лимиты ресурсов."
+   ],
+   "httpOther": [
+    "Сервер вернул ответ не 2xx.",
+    "Webhook всегда должен отвечать 200 OK. Найдите этот запрос в логах сервера."
+   ],
+   "badWebhook": [
+    "Telegram не принял адрес webhook.",
+    "Проверьте URL, порт, DNS и SSL; текст ошибки указывает причину."
+   ]
+  },
+  "en": {
+   "unauthorized": [
+    "The token is wrong or was revoked.",
+    "Copy the current token from @BotFather → /mybots → your bot → API Token. After a “Revoke” the old token stops working."
+   ],
+   "notFoundToken": [
+    "Telegram did not recognise this token.",
+    "Make sure the whole token was copied without spaces (ID, colon and 35 characters)."
+   ],
+   "flood": [
+    "Too many requests (flood limit).",
+    "Wait the retry_after seconds from the response, then try again."
+   ],
+   "httpsOnly": [
+    "Telegram only delivers to HTTPS.",
+    "The URL must start with https:// and your server needs a valid SSL certificate (e.g. Let's Encrypt — free on xosting.net hosting)."
+   ],
+   "badPort": [
+    "This port is not supported.",
+    "Use only 443, 80, 88 or 8443. Usually no port is given (443)."
+   ],
+   "privateIp": [
+    "The domain points to an internal (local or reserved) IP.",
+    "The domain's A/AAAA record must point to your server's public IP. localhost, 127.0.0.1, 192.168.x.x, 10.x.x.x won't work."
+   ],
+   "dns": [
+    "Telegram could not resolve your domain (DNS).",
+    "Check that the A record exists and points to the right IP (e.g. dnschecker.org). For a new domain wait for DNS to propagate. You can also set ip_address."
+   ],
+   "secretChars": [
+    "secret_token has characters that are not allowed.",
+    "Use only A–Z, a–z, 0–9, _ and -, or press “Generate”."
+   ],
+   "sslExpired": [
+    "Your server's SSL certificate has expired.",
+    "Renew it (certbot renew or the SSL section of your hosting panel) and reload the web server."
+   ],
+   "sslHost": [
+    "The certificate was issued for another domain.",
+    "The webhook URL's domain must be in the certificate (CN/SAN). Get a certificate for that domain."
+   ],
+   "sslPlain": [
+    "This port speaks plain HTTP, not HTTPS.",
+    "Make sure SSL is enabled on that port (nginx: listen 443 ssl). Port 80 is normally not HTTPS — use 443."
+   ],
+   "sslVerify": [
+    "Telegram does not trust your SSL certificate.",
+    "Install a trusted certificate (Let's Encrypt) with the full chain (nginx: fullchain.pem). For a self-signed one, upload it in the setWebhook “certificate” field."
+   ],
+   "sslGeneric": [
+    "SSL/TLS connection error.",
+    "Check the certificate, the full chain and that TLS 1.2+ is enabled. Test with SSL Labs (ssllabs.com/ssltest)."
+   ],
+   "refused": [
+    "The server refused the connection: nothing listens on that port.",
+    "Check that the web server runs, the port is open in the firewall and the port in the URL is right."
+   ],
+   "reset": [
+    "The server dropped the connection.",
+    "Make sure no firewall/WAF blocks Telegram's IPs (149.154.160.0/20, 91.108.4.0/22) and check SSL settings."
+   ],
+   "unreachable": [
+    "The server cannot be reached over the network.",
+    "Check the server is up, the IP is right and the firewall lets Telegram's IPs in."
+   ],
+   "timeout": [
+    "The server did not answer in time (timeout).",
+    "Answer the webhook with 200 OK right away and do heavy work in a queue/background job. Look for long waits in your code."
+   ],
+   "redirect": [
+    "The server answered with a redirect (3xx); Telegram does not follow it.",
+    "Use the exact final URL: check http→https, www and a trailing “/”."
+   ],
+   "forbidden": [
+    "The server rejected the request (401/403).",
+    "Check the secret-token check, .htaccess, basic auth or WAF rules. secret_token must match the value on your server."
+   ],
+   "http404": [
+    "The server did not find that path (404).",
+    "Check the URL path: does the file/route exist, does the letter case match."
+   ],
+   "http405": [
+    "The server does not accept POST (405).",
+    "The webhook URL must accept POST; the route may be GET-only."
+   ],
+   "http413": [
+    "The request is larger than the server allows (413).",
+    "Raise the web server limit (nginx: client_max_body_size)."
+   ],
+   "http429": [
+    "Your server answered Telegram with “too many requests” (429).",
+    "Rate limits or WAF rules must not throttle Telegram's IPs."
+   ],
+   "http500": [
+    "Your bot code crashed (500).",
+    "Read the server/PHP/Python error logs. Telegram keeps retrying until it is fixed; clear the queue with drop_pending_updates if needed."
+   ],
+   "http502": [
+    "The bot app behind the proxy is down (502/504).",
+    "Check the bot process (gunicorn, node, php-fpm) is running and nginx proxies to the right port."
+   ],
+   "http503": [
+    "The server is temporarily unavailable (503).",
+    "Check load, maintenance mode or resource limits."
+   ],
+   "httpOther": [
+    "The server returned a non-2xx response.",
+    "The webhook must always answer 200 OK. Find this request in your server logs."
+   ],
+   "badWebhook": [
+    "Telegram rejected the webhook URL.",
+    "Check URL, port, DNS and SSL; the error text names the reason."
+   ]
+  }
+ },
+ "fields": {
+  "uz": {
+   "id": "ID",
+   "is_bot": "Bot",
+   "first_name": "Ism",
+   "last_name": "Familiya",
+   "username": "Username",
+   "active_usernames": "Faol usernamelar",
+   "language_code": "Til kodi",
+   "is_premium": "Premium",
+   "added_to_attachment_menu": "Biriktirish menyusida",
+   "can_join_groups": "Guruhlarga qoʻshila oladi",
+   "can_read_all_group_messages": "Guruhdagi barcha xabarlarni oʻqiydi (privacy mode oʻchiq)",
+   "supports_inline_queries": "Inline rejim",
+   "inline_query_placeholder": "Inline soʻrov matni (placeholder)",
+   "needs_inline_query_location": "Inline uchun joylashuv soʻraydi",
+   "supports_guest_queries": "Mehmon soʻrovlari",
+   "can_connect_to_business": "Telegram Business bilan ulanadi",
+   "has_main_web_app": "Asosiy Mini App bor",
+   "has_topics_enabled": "Mavzular (topics) yoqilgan",
+   "allows_users_to_create_topics": "Foydalanuvchilar mavzu yarata oladi",
+   "has_topic_sidebar": "Mavzular yon paneli",
+   "can_manage_bots": "Boshqa botlarni boshqara oladi",
+   "supports_join_request_queries": "Qoʻshilish soʻrovlari",
+   "url": "URL",
+   "has_custom_certificate": "Oʻz (self-signed) sertifikati",
+   "pending_update_count": "Navbatdagi yangilanishlar",
+   "ip_address": "IP manzil",
+   "last_error_date": "Oxirgi xato vaqti",
+   "last_error_message": "Oxirgi xato matni",
+   "last_synchronization_error_date": "Oxirgi sinxronlash xatosi vaqti",
+   "max_connections": "Maks. ulanishlar",
+   "allowed_updates": "Ruxsat etilgan yangilanishlar"
+  },
+  "ru": {
+   "id": "ID",
+   "is_bot": "Бот",
+   "first_name": "Имя",
+   "last_name": "Фамилия",
+   "username": "Username",
+   "active_usernames": "Активные username",
+   "language_code": "Код языка",
+   "is_premium": "Premium",
+   "added_to_attachment_menu": "В меню вложений",
+   "can_join_groups": "Может вступать в группы",
+   "can_read_all_group_messages": "Читает все сообщения в группах (privacy mode выкл.)",
+   "supports_inline_queries": "Inline-режим",
+   "inline_query_placeholder": "Подсказка inline-запроса",
+   "needs_inline_query_location": "Запрашивает геопозицию для inline",
+   "supports_guest_queries": "Гостевые запросы",
+   "can_connect_to_business": "Подключается к Telegram Business",
+   "has_main_web_app": "Есть основное Mini App",
+   "has_topics_enabled": "Темы (topics) включены",
+   "allows_users_to_create_topics": "Пользователи могут создавать темы",
+   "has_topic_sidebar": "Боковая панель тем",
+   "can_manage_bots": "Может управлять ботами",
+   "supports_join_request_queries": "Запросы на вступление",
+   "url": "URL",
+   "has_custom_certificate": "Свой (самоподписанный) сертификат",
+   "pending_update_count": "Обновлений в очереди",
+   "ip_address": "IP-адрес",
+   "last_error_date": "Время последней ошибки",
+   "last_error_message": "Текст последней ошибки",
+   "last_synchronization_error_date": "Время последней ошибки синхронизации",
+   "max_connections": "Макс. соединений",
+   "allowed_updates": "Разрешённые обновления"
+  },
+  "en": {
+   "id": "ID",
+   "is_bot": "Bot",
+   "first_name": "First name",
+   "last_name": "Last name",
+   "username": "Username",
+   "active_usernames": "Active usernames",
+   "language_code": "Language code",
+   "is_premium": "Premium",
+   "added_to_attachment_menu": "In attachment menu",
+   "can_join_groups": "Can join groups",
+   "can_read_all_group_messages": "Reads all group messages (privacy mode off)",
+   "supports_inline_queries": "Inline mode",
+   "inline_query_placeholder": "Inline query placeholder",
+   "needs_inline_query_location": "Asks location for inline",
+   "supports_guest_queries": "Guest queries",
+   "can_connect_to_business": "Connects to Telegram Business",
+   "has_main_web_app": "Has a main Mini App",
+   "has_topics_enabled": "Topics enabled",
+   "allows_users_to_create_topics": "Users can create topics",
+   "has_topic_sidebar": "Topic sidebar",
+   "can_manage_bots": "Can manage bots",
+   "supports_join_request_queries": "Join request queries",
+   "url": "URL",
+   "has_custom_certificate": "Custom (self-signed) certificate",
+   "pending_update_count": "Pending updates",
+   "ip_address": "IP address",
+   "last_error_date": "Last error time",
+   "last_error_message": "Last error message",
+   "last_synchronization_error_date": "Last synchronization error time",
+   "max_connections": "Max connections",
+   "allowed_updates": "Allowed updates"
+  }
+ },
+ "update_types": [
+  "message",
+  "edited_message",
+  "channel_post",
+  "edited_channel_post",
+  "business_connection",
+  "business_message",
+  "edited_business_message",
+  "deleted_business_messages",
+  "guest_message",
+  "message_reaction",
+  "message_reaction_count",
+  "inline_query",
+  "chosen_inline_result",
+  "callback_query",
+  "widget_query",
+  "shared_widget_query",
+  "shipping_query",
+  "pre_checkout_query",
+  "purchased_paid_media",
+  "poll",
+  "poll_answer",
+  "my_chat_member",
+  "chat_member",
+  "chat_join_request",
+  "chat_boost",
+  "removed_chat_boost",
+  "managed_bot",
+  "subscription",
+  "stopped_message_generation"
+ ],
+ "not_default": [
+  "chat_member",
+  "message_reaction",
+  "message_reaction_count"
+ ]
+}

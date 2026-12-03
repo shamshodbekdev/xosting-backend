@@ -10,6 +10,10 @@ if grep -qx 'XOSTING_ISPMANAGER=1' .env 2>/dev/null; then
   C+=(-f infrastructure/docker-compose.ispmanager.yml)
 fi
 C+=(--env-file .env)
+# @xosting_webhook_bot (services/webhook-bot) runs once its token is set in .env.
+if grep -q '^WEBHOOK_BOT_TOKEN=.' .env 2>/dev/null; then
+  C+=(-f infrastructure/docker-compose.webhook-bot.yml)
+fi
 # The HUMO listener (profile "humo") runs once its Telegram session is set in .env.
 if grep -q '^HUMO_TG_SESSION=.' .env 2>/dev/null; then
   C+=(--profile humo)
@@ -27,6 +31,7 @@ Usage: deploy/xostingctl <command>
   backup             run a backup now (same as the nightly timer)
   nginx              install deploy/nginx into /etc/nginx and reload
   bot-site           publish deploy/bot-site/public to /var/www/bot-xosting (bot.xosting.net)
+  webhook-bot-db     create the webhook bot's database and role (idempotent)
   compose ...        any docker compose command with the production files
 USAGE
 }
@@ -81,6 +86,19 @@ case "${1:-}" in
     install -d -m 755 /var/www/bot-xosting
     rsync -a --delete --chmod=D755,F644 --chown=root:root deploy/bot-site/public/ /var/www/bot-xosting/
     echo "published to /var/www/bot-xosting" ;;
+  webhook-bot-db)
+    # Own database + least-privileged role, like the other services (init-databases.sh only
+    # runs on an empty volume). Password: WEBHOOK_BOT_DB_PASSWORD in .env.
+    pw="$(env_value WEBHOOK_BOT_DB_PASSWORD)"; [ -n "$pw" ] || { echo "WEBHOOK_BOT_DB_PASSWORD is not set" >&2; exit 1; }
+    pgu="$(env_value POSTGRES_USER)"
+    "${C[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -q -U "${pgu:-postgres}" -d postgres \
+      -v pw="$pw" <<'SQL'
+SELECT 'CREATE ROLE webhook_bot_user LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'webhook_bot_user') \gexec
+ALTER ROLE webhook_bot_user PASSWORD :'pw';
+SELECT 'CREATE DATABASE webhook_bot_db OWNER webhook_bot_user' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'webhook_bot_db') \gexec
+REVOKE ALL ON DATABASE webhook_bot_db FROM PUBLIC;
+SQL
+    echo "webhook_bot_db ready" ;;
   compose)         shift; "${C[@]}" "$@" ;;
   *)               usage; [ -z "${1:-}" ] || exit 2 ;;
 esac

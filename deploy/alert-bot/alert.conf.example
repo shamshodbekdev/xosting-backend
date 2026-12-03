@@ -53,11 +53,12 @@ expected_containers =
     xosting-domain-service-1 xosting-hosting-service-1 xosting-landing-1 xosting-mailpit-1
     xosting-my-web-1 xosting-notification-service-1 xosting-pdns-sync-1 xosting-postgres-1
     xosting-redis-1 xosting-support-service-1
+    xosting-webhook-bot-1
 # any HTTP status below 500 counts as up (certificates verified strictly)
 https_urls =
     https://xosting.net/ https://auth.xosting.net/ https://my.xosting.net/
     https://admin.xosting.net/ https://api.xosting.net/healthz https://isp.xosting.net:1500/ispmgr
-    https://bot.xosting.net/
+    https://bot.xosting.net/ https://bot.xosting.net/tg/healthz
 # host:port[:smtp]  (smtp = STARTTLS). Mail uses the server name: xosting.net has no MX yet.
 tls_endpoints =
     xosting.net:443 www.xosting.net:443 auth.xosting.net:443 my.xosting.net:443
