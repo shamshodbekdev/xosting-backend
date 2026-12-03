@@ -176,4 +176,4 @@ INTERNAL_API_TOKEN = env("INTERNAL_API_TOKEN")
 LOGGING = django_logging_config(SERVICE_NAME, env("LOG_LEVEL", "INFO"))
 
 # Statistics count from the day xosting.net went live (admin panel → Statistika)
-ANALYTICS_LAUNCH_AT = env("ANALYTICS_LAUNCH_AT", "2026-12-02T00:00:00+05:00")
+ANALYTICS_LAUNCH_AT = env("ANALYTICS_LAUNCH_AT", "2026-12-03T00:00:00+05:00")

@@ -152,18 +152,38 @@ def test_ranges_never_start_before_the_launch(settings):
 def test_import_access_log(tmp_path, settings):
     settings.ANALYTICS_LAUNCH_AT = "2026-12-01T00:00:00+05:00"
     log = tmp_path / "access.log"
+
+    def hit(ip, at, path, ref, ua=CHROME, status=200):
+        return (
+            f'{ip} - - [02/Dec/2026:{at} +0000] "GET {path} HTTP/2.0" {status} 9 "{ref}" "{ua}" "-"'
+        )
+
     lines = [
-        # landing page: html (no own referer) + assets -> one view
-        f'1.2.3.4 - - [02/Dec/2026:12:00:00 +0000] "GET / HTTP/2.0" 200 9 "-" "{CHROME}" "-"',
-        f'1.2.3.4 - - [02/Dec/2026:12:00:01 +0000] "GET /_next/a.js HTTP/2.0" 200 9 "https://xosting.net/" "{CHROME}" "-"',
-        f'1.2.3.4 - - [02/Dec/2026:12:00:01 +0000] "GET /_next/b.js HTTP/2.0" 200 9 "https://xosting.net/" "{CHROME}" "-"',
-        # same visitor opens auth
-        f'1.2.3.4 - - [02/Dec/2026:12:05:00 +0000] "GET /x.css HTTP/2.0" 200 9 "https://auth.xosting.net/register" "{CHROME}" "-"',
-        # another visitor on a phone
-        f'5.6.7.8 - - [02/Dec/2026:13:00:00 +0000] "GET /x.js HTTP/2.0" 200 9 "https://xosting.net/ru" "{IPHONE}" "-"',
+        # a real browser: html (no own referer) + a burst of assets -> one view
+        hit("1.2.3.4", "12:00:00", "/", "-"),
+        hit("1.2.3.4", "12:00:01", "/_next/static/a.js", "https://xosting.net/"),
+        hit("1.2.3.4", "12:00:01", "/_next/static/b.js", "https://xosting.net/"),
+        hit("1.2.3.4", "12:00:02", "/favicon.ico", "https://xosting.net/"),
+        # same visitor opens auth (one asset is enough once the browser is known as real)
+        hit("1.2.3.4", "12:05:00", "/x.css", "https://auth.xosting.net/register"),
+        # another real visitor on a phone
+        *(
+            hit("5.6.7.8", "13:00:00", f"/_next/static/{n}.js", "https://xosting.net/ru", IPHONE)
+            for n in range(3)
+        ),
+        hit("5.6.7.8", "13:00:01", "/apple-touch-icon.png", "https://xosting.net/ru", IPHONE),
+        # a headless renderer: loads the whole page but never the site icon
+        *(
+            hit("6.6.6.6", "13:00:00", f"/_next/static/{n}.js", "https://xosting.net/", IPHONE)
+            for n in range(5)
+        ),
         # bots and junk
-        '9.9.9.9 - - [02/Dec/2026:13:00:00 +0000] "GET /x.js HTTP/2.0" 200 9 "https://xosting.net/" "curl/8" "-"',
-        f'9.9.9.8 - - [02/Dec/2026:13:00:00 +0000] "GET /.env HTTP/2.0" 444 0 "-" "{CHROME}" "-"',
+        hit("9.9.9.9", "13:00:00", "/x.js", "https://xosting.net/", "curl/8"),
+        hit("9.9.9.8", "13:00:00", "/.env", "-", status=444),
+        # scanners with a browser user agent: follow a redirect / fetch one chunk
+        hit("7.7.7.7", "13:00:00", "/", "https://www.xosting.net/", IPHONE),
+        hit("7.7.7.8", "13:00:00", "/_next/static/a.js", "https://xosting.net/"),
+        hit("7.7.7.9", "13:00:00", "/_next/static/a.js", "https://xosting.net/"),
     ]
     log.write_text("\n".join(lines) + "\n")
     call_command(

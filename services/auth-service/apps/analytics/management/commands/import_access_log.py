@@ -3,8 +3,14 @@
 The platform's nginx log has no host column, but a browser asks for a page's scripts,
 styles and images with ``Referer: <page url>``: every such request names the site and
 the page it was loaded for. A page view is one (browser, page url) pair within 30
-minutes; requests without our own Referer (crawlers, scanners, the HTML itself) are not
-counted, and bot user agents are dropped.
+minutes; requests without our own Referer (crawlers, the HTML itself) are not counted.
+
+Only real browsers are counted: a browser that renders a page fetches several static
+files (scripts, styles, images, icons) within seconds. Scanners with forged browser user
+agents follow a redirect or fetch a single file, so an address + user agent that never
+loaded REAL_BURST static files within REAL_WINDOW is dropped, as are bot user agents.
+Headless renderers (search engine and preview crawlers with forged phone user agents)
+load whole pages but never ask for the site icon, which every real browser does.
 
     python manage.py import_access_log /logs/access.log [--until ISO] [--exclude-ip IP] [--dry-run]
 
@@ -37,6 +43,21 @@ SITES = {
 }
 SAME_VIEW = timedelta(minutes=30)
 SESSION_GAP = timedelta(minutes=30)
+REAL_BURST = 3
+REAL_WINDOW = timedelta(seconds=10)
+ICON = re.compile(r"^/(favicon|apple-touch-icon|site\.webmanifest)")
+STATIC = re.compile(
+    r"^/(_next/(static|image)|favicon|apple-touch|site\.webmanifest)|\.(js|css|png|jpe?g|svg|webp|ico|woff2?)(\?|$)"
+)
+
+
+def real_browser(statics: list[datetime]) -> bool:
+    """Did this browser load REAL_BURST static files within REAL_WINDOW at least once?"""
+    statics.sort()
+    return any(
+        statics[i + REAL_BURST - 1] - statics[i] <= REAL_WINDOW
+        for i in range(len(statics) - REAL_BURST + 1)
+    )
 
 
 class Command(BaseCommand):
@@ -61,10 +82,10 @@ class Command(BaseCommand):
         launch = datetime.fromisoformat(settings.ANALYTICS_LAUNCH_AT)
         salt = settings.SECRET_KEY.encode()
 
-        last_view: dict[tuple, datetime] = {}
-        sessions: dict[str, tuple[str, datetime]] = {}
-        rows: list[PageView] = []
-        lines = skipped = 0
+        hits: list[tuple[datetime, str, str, str, str]] = []  # time, ip, ua, site, page
+        statics: dict[tuple[str, str], list[datetime]] = {}
+        icons: set[tuple[str, str]] = set()
+        lines = 0
         for path in paths:
             opener = gzip.open if path.endswith(".gz") else open
             with opener(path, "rt", errors="replace") as fh:
@@ -78,39 +99,49 @@ class Command(BaseCommand):
                     ref = urlsplit(m["referer"])
                     site = SITES.get(ref.hostname or "")
                     if ref.scheme != "https" or not site or useragent.is_bot(m["ua"]):
-                        skipped += 1
                         continue
                     at = datetime.strptime(m["time"], "%d/%b/%Y:%H:%M:%S %z")
                     if not launch <= at < cutoff:
                         continue
-                    visitor = hashlib.sha256(
-                        salt + m["ip"].encode() + m["ua"].encode()
-                    ).hexdigest()[:32]
-                    page = ref.path or "/"
-                    key = (visitor, site, page)
-                    if key in last_view and at - last_view[key] < SAME_VIEW:
-                        continue
-                    last_view[key] = at
-                    sid, seen = sessions.get(visitor, ("", None))
-                    if seen is None or at - seen > SESSION_GAP:
-                        sid = f"log-{visitor[:16]}-{int(at.timestamp())}"
-                    sessions[visitor] = (sid, at)
-                    rows.append(
-                        PageView(
-                            created_at=at,
-                            site=site,
-                            path=page[:512],
-                            visitor_id=f"log-{visitor}",
-                            session_id=sid,
-                            device=useragent.device(m["ua"]),
-                            browser=useragent.browser(m["ua"]),
-                            os=useragent.os_name(m["ua"]),
-                            source=PageView.Source.LOG,
-                        )
-                    )
+                    if ICON.match(m["path"]):
+                        icons.add((m["ip"], m["ua"]))
+                    if STATIC.search(m["path"]):
+                        statics.setdefault((m["ip"], m["ua"]), []).append(at)
+                    hits.append((at, m["ip"], m["ua"], site, ref.path or "/"))
+
+        real = {who for who, times in statics.items() if who in icons and real_browser(times)}
+        last_view: dict[tuple, datetime] = {}
+        sessions: dict[str, tuple[str, datetime]] = {}
+        rows: list[PageView] = []
+        for at, ip, ua, site, page in sorted(hits):
+            if (ip, ua) not in real:
+                continue
+            visitor = hashlib.sha256(salt + ip.encode() + ua.encode()).hexdigest()[:32]
+            key = (visitor, site, page)
+            if key in last_view and at - last_view[key] < SAME_VIEW:
+                continue
+            last_view[key] = at
+            sid, seen = sessions.get(visitor, ("", None))
+            if seen is None or at - seen > SESSION_GAP:
+                sid = f"log-{visitor[:16]}-{int(at.timestamp())}"
+            sessions[visitor] = (sid, at)
+            rows.append(
+                PageView(
+                    created_at=at,
+                    site=site,
+                    path=page[:512],
+                    visitor_id=f"log-{visitor}",
+                    session_id=sid,
+                    device=useragent.device(ua),
+                    browser=useragent.browser(ua),
+                    os=useragent.os_name(ua),
+                    source=PageView.Source.LOG,
+                )
+            )
         visitors = len({r.visitor_id for r in rows})
         self.stdout.write(
-            f"{lines} log lines, {len(rows)} page views, {visitors} visitors "
+            f"{lines} log lines, {len(statics)} browsers, {len(real)} real, "
+            f"{len(rows)} page views, {visitors} visitors "
             f"(before {cutoff.isoformat()})"
         )
         if dry_run:
