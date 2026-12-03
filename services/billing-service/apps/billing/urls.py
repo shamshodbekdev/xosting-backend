@@ -17,5 +17,6 @@ urlpatterns = [
     path("wallet", views.WalletView.as_view(), name="wallet"),
     path("wallet/transactions", views.WalletTransactionListView.as_view(), name="wallet-ledger"),
     path("wallets", views.WalletListView.as_view(), name="wallets"),
+    path("manage/settings", views.SettingsView.as_view(), name="settings"),
     *router.urls,
 ]

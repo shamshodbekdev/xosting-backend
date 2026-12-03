@@ -339,3 +339,23 @@ def test_staff_list_customer_balances(staff_client, customer_client, customer_id
         }
     ]
     assert customer_client.get("/api/v1/billing/wallets").status_code == 403
+
+
+def test_staff_see_the_billing_settings_without_secrets(staff_client, customer_client, settings):
+    from apps.payments.models import PaymentProvider
+
+    PaymentProvider.objects.update_or_create(
+        key="checkout",
+        defaults={"name": "CHECKOUT.UZ", "is_active": True, "config": {"api_key": "s3cret"}},
+    )
+    settings.HUMO_CARDS = ["9860123412345678"]
+
+    response = staff_client.get("/api/v1/billing/manage/settings")
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert {"key": "checkout", "name": "CHECKOUT.UZ", "is_active": True} in body["providers"]
+    assert body["humo"]["cards"] == ["**** 5678"]
+    assert "s3cret" not in response.content.decode()
+    assert "9860123412345678" not in response.content.decode()
+    assert customer_client.get("/api/v1/billing/manage/settings").status_code == 403

@@ -279,6 +279,40 @@ class ManagedPlanViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
+class SettingsView(APIView):
+    """Staff: how billing is configured right now (read-only; never any secret).
+
+    Everything here is set on the server (``.env``, billing admin): the admin panel shows it
+    so staff know what customers get, and does not pretend to change it.
+    """
+
+    permission_classes = [IsStaff]
+
+    def get(self, request) -> Response:
+        from apps.payments.models import PaymentProvider
+
+        providers = [
+            {"key": p.key, "name": p.name, "is_active": p.is_active}
+            for p in PaymentProvider.objects.order_by("sort_order", "key")
+        ]
+        return Response(
+            {
+                "currency": settings.BILLING_CURRENCY,
+                "invoice_due_days": settings.BILLING_INVOICE_DUE_DAYS,
+                "providers": providers,
+                "deposit_methods": [o.as_dict() for o in methods.available()],
+                "wallet_min_deposit": settings.WALLET_MIN_DEPOSIT,
+                "wallet_max_deposit": settings.WALLET_MAX_DEPOSIT,
+                "humo": {
+                    "cards": [f"**** {card[-4:]}" for card in settings.HUMO_CARDS if card],
+                    "card_holder": settings.HUMO_CARD_HOLDER,
+                    "auto_confirm": wallet.card_transfers_enabled(),
+                    "deposit_ttl_minutes": settings.HUMO_DEPOSIT_TTL_MINUTES,
+                },
+            }
+        )
+
+
 # ------------------------------------------------------------------ wallet ---
 
 
