@@ -26,6 +26,7 @@ Usage: deploy/xostingctl <command>
   superuser          create a platform admin (Django createsuperuser, role=admin)
   backup             run a backup now (same as the nightly timer)
   nginx              install deploy/nginx into /etc/nginx and reload
+  bot-site           publish deploy/bot-site/public to /var/www/bot-xosting (bot.xosting.net)
   compose ...        any docker compose command with the production files
 USAGE
 }
@@ -67,7 +68,19 @@ case "${1:-}" in
     install -m 644 deploy/nginx/snippets/*.conf /etc/nginx/snippets/
     install_nginx_conf deploy/nginx/xosting.conf /etc/nginx/conf.d/xosting.conf
     install_nginx_conf deploy/nginx/xosting-api.conf.inc /etc/nginx/conf.d/xosting-api.conf.inc
+    # bot.xosting.net's server block needs its certificate; until certbot has issued it the
+    # include is an empty placeholder (port 80 already answers its ACME challenges).
+    if [ -s /etc/letsencrypt/live/bot.xosting.net/fullchain.pem ]; then
+      install_nginx_conf deploy/nginx/xosting-bot.conf.inc /etc/nginx/conf.d/xosting-bot.conf.inc
+    else
+      echo "# bot.xosting.net: no certificate yet (see deploy/README.md)" > /etc/nginx/conf.d/xosting-bot.conf.inc
+    fi
     nginx -t && systemctl reload nginx ;;
+  bot-site)
+    # Static files only, owned by root and read-only for nginx (user apache).
+    install -d -m 755 /var/www/bot-xosting
+    rsync -a --delete --chmod=D755,F644 --chown=root:root deploy/bot-site/public/ /var/www/bot-xosting/
+    echo "published to /var/www/bot-xosting" ;;
   compose)         shift; "${C[@]}" "$@" ;;
   *)               usage; [ -z "${1:-}" ] || exit 2 ;;
 esac

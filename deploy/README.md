@@ -24,6 +24,7 @@ PostgreSQL, Exim/Dovecot and the iptables firewall. The platform fits around it:
 ├── auth-xosting/      sign-in / registration -> https://auth.xosting.net
 ├── my-xosting/        customer dashboard     -> https://my.xosting.net
 ├── admin-xosting/     admin panel            -> https://admin.xosting.net
+├── bot-xosting/       static Telegram webhook manager -> https://bot.xosting.net
 ├── letsencrypt/       certbot webroot (ACME HTTP-01)
 └── xosting/           ISPmanager account "xosting" (mail for xosting.net)
 ```
@@ -629,6 +630,34 @@ billing-service billing-worker billing-beat`. Logs: `deploy/xostingctl logs bill
 The admin site has no per-record URLs yet, so links open the section (payments, support...).
 Plan changes: the platform has no plan-change flow yet; the
 `subscription.plan_changed` notice is ready for when one publishes that event.
+
+## bot.xosting.net (Telegram webhook manager)
+
+Free public static page (no registration) for `getMe`, `getWebhookInfo`, `setWebhook`
+(incl. self-signed certificate upload) and `deleteWebhook`. Source: `deploy/bot-site/public`
+(vanilla JS ES modules, UZ default / RU / EN, dark/light, no build step).
+
+**The bot token never reaches our server.** The browser calls `https://api.telegram.org`
+directly. Verified on 2026-12-03 for all four methods: preflight `204` and every
+response, errors included, carry `access-control-allow-origin: *`. A `FormData` POST is a
+CORS simple request, so multipart certificate upload works with no proxy. The CSP allows
+`connect-src https://api.telegram.org` only, `script-src 'self'`, no inline code,
+Trusted Types enforced, no third-party assets and no analytics. The token is kept in memory
+only, unless the user ticks "remember" (localStorage, with a clear button).
+
+```bash
+deploy/xostingctl bot-site   # publish deploy/bot-site/public -> /var/www/bot-xosting (root:root, 644)
+deploy/xostingctl nginx      # installs conf.d/xosting-bot.conf.inc (placeholder until the cert exists)
+```
+
+* nginx: `deploy/nginx/xosting-bot.conf.inc`, included from `xosting.conf`; port 80 is in the
+  shared ACME + redirect server. GET/HEAD only, `Cache-Control: no-cache`, logs in
+  `/var/log/nginx/bot.xosting.net.*.log` (they never contain tokens).
+* TLS: certbot webroot `bot.xosting.net` (ECDSA), renewed by `certbot-renew.timer`; the deploy
+  hook reloads nginx.
+* Alert bot: `https://bot.xosting.net/` in `https_urls`, `bot.xosting.net:443` in `tls_endpoints`.
+* After changing `allowed_updates` or the getMe fields in a new Bot API version, update
+  `UPDATE_TYPES` / `FIELDS` in `assets/i18n.js`. Unknown fields are still shown.
 
 ## Emergency alert bot
 

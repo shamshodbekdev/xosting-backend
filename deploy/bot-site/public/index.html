@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="uz" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Telegram bot webhook boshqaruvi — xosting.net</title>
+<meta name="description" content="Telegram bot webhookini bepul va roʻyxatdan oʻtmasdan sozlang: setWebhook, deleteWebhook, getMe, getWebhookInfo. Token serverimizga yuborilmaydi.">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0f1420">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/assets/style.css?v=1">
+<script src="/assets/boot.js?v=1"></script>
+<script type="module" src="/assets/app.js?v=1"></script>
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Asosiy qismga oʻtish</a>
+
+<header class="top">
+  <a class="brand" href="https://xosting.net/" rel="noopener">
+    <img src="/assets/logo-192.png" width="36" height="36" alt="">
+    <span class="brand-name">xosting<span>.net</span></span>
+  </a>
+  <span class="brand-tag" data-i18n="brand.tag">Bot webhook</span>
+  <div class="top-actions">
+    <div class="lang" role="group" aria-label="Til / Язык / Language">
+      <button type="button" data-lang="uz" lang="uz">UZ</button>
+      <button type="button" data-lang="ru" lang="ru">RU</button>
+      <button type="button" data-lang="en" lang="en">EN</button>
+    </div>
+    <button type="button" class="icon-btn" id="themeBtn" data-i18n-aria="theme.toggle" aria-label="Mavzu">
+      <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>
+      <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <p class="eyebrow" data-i18n="hero.eyebrow">Bepul · Roʻyxatdan oʻtishsiz</p>
+    <h1 data-i18n="hero.title">Telegram bot webhookini bir necha soniyada sozlang</h1>
+    <p class="lead" data-i18n="hero.lead">setWebhook, deleteWebhook, getMe va getWebhookInfo — barchasi bitta sahifada.</p>
+  </section>
+
+  <aside class="privacy" aria-labelledby="privacyTitle">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 4 5.6v6.1c0 4.9 3.4 8.6 8 9.8 4.6-1.2 8-4.9 8-9.8V5.6z"/><path d="m8.5 12 2.4 2.4 4.6-4.8"/></svg>
+    <div>
+      <h2 id="privacyTitle" data-i18n="privacy.title">Token serverimizga yuborilmaydi</h2>
+      <p data-i18n="privacy.body">Brauzeringiz soʻrovlarni toʻgʻridan-toʻgʻri api.telegram.org ga yuboradi. bot.xosting.net — oddiy statik sahifa: tokeningiz unga yetib bormaydi, saqlanmaydi va loglarga yozilmaydi. Sahifada analitika ham, begona skriptlar ham yoʻq.</p>
+      <details>
+        <summary data-i18n="privacy.verifyTitle">Buni qanday tekshiraman?</summary>
+        <p data-i18n="privacy.verifyBody">Brauzerda DevTools → Network oynasini oching va istalgan tugmani bosing: token faqat api.telegram.org ga ketayotganini koʻrasiz. Content-Security-Policy sarlavhasi sahifaga boshqa hech qanday manzilga ulanishni taqiqlaydi.</p>
+      </details>
+    </div>
+  </aside>
+
+  <section class="card token-card" aria-labelledby="tokenLabel">
+    <label id="tokenLabel" for="token" data-i18n="token.label">Bot tokeni</label>
+    <div class="token-row">
+      <input id="token" type="password" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+             placeholder="123456789:AAF…" aria-describedby="tokenHint" maxlength="100">
+      <button type="button" class="icon-btn" id="tokenToggle" data-i18n-aria="token.show" aria-label="Koʻrsatish" aria-pressed="false">
+        <svg class="i-eye" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        <svg class="i-eye-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 5.1A10.6 10.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a10 10 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+      </button>
+    </div>
+    <p id="tokenHint" class="hint" data-state="idle" aria-live="polite"></p>
+    <div class="token-opts">
+      <label class="check">
+        <input type="checkbox" id="remember">
+        <span data-i18n="token.remember">Tokenni shu brauzerda eslab qolish</span>
+      </label>
+      <button type="button" class="link-btn" id="forget" hidden data-i18n="token.forget">Saqlangan tokenni oʻchirish</button>
+    </div>
+    <p class="hint small" data-i18n="token.rememberNote">Oʻchirilgan holatda token faqat shu oynada turadi va sahifa yopilganda yoʻqoladi. Yoqilsa, u brauzerning localStorage xotirasida saqlanadi — umumiy kompyuterlarda yoqmang.</p>
+  </section>
+
+  <nav class="tabs" role="tablist" aria-label="Amallar">
+    <button type="button" role="tab" id="tab-me" aria-controls="panel-me" aria-selected="true" data-i18n="tab.me">Bot maʼlumoti</button>
+    <button type="button" role="tab" id="tab-info" aria-controls="panel-info" aria-selected="false" tabindex="-1" data-i18n="tab.info">Webhook holati</button>
+    <button type="button" role="tab" id="tab-set" aria-controls="panel-set" aria-selected="false" tabindex="-1" data-i18n="tab.set">Webhook oʻrnatish</button>
+    <button type="button" role="tab" id="tab-del" aria-controls="panel-del" aria-selected="false" tabindex="-1" data-i18n="tab.del">Webhookni oʻchirish</button>
+  </nav>
+
+  <!-- getMe -->
+  <section class="card panel" role="tabpanel" id="panel-me" aria-labelledby="tab-me">
+    <div class="panel-head">
+      <div>
+        <h2 data-i18n="me.title">Bot maʼlumoti</h2>
+        <p class="muted"><code>getMe</code> — <span data-i18n="me.desc">bot haqidagi barcha maydonlar.</span></p>
+      </div>
+      <button type="button" class="btn primary" id="meBtn" data-i18n="me.btn">Maʼlumotni olish</button>
+    </div>
+    <div class="result" id="meResult" hidden></div>
+  </section>
+
+  <!-- getWebhookInfo -->
+  <section class="card panel" role="tabpanel" id="panel-info" aria-labelledby="tab-info" hidden>
+    <div class="panel-head">
+      <div>
+        <h2 data-i18n="info.title">Webhook holati</h2>
+        <p class="muted"><code>getWebhookInfo</code> — <span data-i18n="info.desc">vaqtlar Toshkent vaqti (UTC+5) boʻyicha.</span></p>
+      </div>
+      <button type="button" class="btn primary" id="infoBtn" data-i18n="info.btn">Holatni tekshirish</button>
+    </div>
+    <div class="result" id="infoResult" hidden></div>
+  </section>
+
+  <!-- setWebhook -->
+  <section class="card panel" role="tabpanel" id="panel-set" aria-labelledby="tab-set" hidden>
+    <div class="panel-head">
+      <div>
+        <h2 data-i18n="set.title">Webhook oʻrnatish</h2>
+        <p class="muted"><code>setWebhook</code> — <span data-i18n="set.desc">Telegram yangilanishlarni shu manzilga POST qiladi.</span></p>
+      </div>
+    </div>
+    <form id="setForm" class="form" novalidate>
+      <div class="field">
+        <label for="whUrl" data-i18n="set.url">Webhook URL</label>
+        <input id="whUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.uz/bot/webhook" required aria-describedby="whUrlHint">
+        <p class="hint" id="whUrlHint" data-i18n="set.urlHint">Faqat HTTPS. Portlar: 443, 80, 88 yoki 8443.</p>
+      </div>
+
+      <div class="field">
+        <label for="whSecret" data-i18n="set.secret">Maxfiy token (secret_token)</label>
+        <div class="input-row">
+          <input id="whSecret" type="text" autocomplete="off" spellcheck="false" maxlength="256" aria-describedby="whSecretHint">
+          <button type="button" class="btn" id="genSecret" data-i18n="set.generate">Yaratish</button>
+          <button type="button" class="btn" id="copySecret" data-i18n="copy">Nusxalash</button>
+        </div>
+        <p class="hint" id="whSecretHint" data-i18n="set.secretHint">Ixtiyoriy, 1–256 belgi: A–Z, a–z, 0–9, _ va -. Telegram uni har bir soʻrovda X-Telegram-Bot-Api-Secret-Token sarlavhasida yuboradi — serveringizda shu qiymatni tekshiring.</p>
+      </div>
+
+      <div class="grid2">
+        <div class="field">
+          <label for="whMax" data-i18n="set.max">max_connections</label>
+          <input id="whMax" type="number" inputmode="numeric" min="1" max="100" step="1" placeholder="40" aria-describedby="whMaxHint">
+          <p class="hint" id="whMaxHint" data-i18n="set.maxHint">1–100. Boʻsh qoldirilsa 40.</p>
+        </div>
+        <div class="field">
+          <label for="whIp" data-i18n="set.ip">ip_address</label>
+          <input id="whIp" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="203.0.113.10" aria-describedby="whIpHint">
+          <p class="hint" id="whIpHint" data-i18n="set.ipHint">Ixtiyoriy. DNS oʻrniga shu IP ishlatiladi.</p>
+        </div>
+      </div>
+
+      <fieldset class="field updates">
+        <legend data-i18n="set.updates">allowed_updates</legend>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="upMode" value="keep" checked> <span data-i18n="set.upKeep">Oʻzgartirmaslik</span></label>
+          <label><input type="radio" name="upMode" value="default"> <span data-i18n="set.upDefault">Standart</span></label>
+          <label><input type="radio" name="upMode" value="custom"> <span data-i18n="set.upCustom">Tanlash</span></label>
+        </div>
+        <p class="hint" id="upModeHint"></p>
+        <div id="upCustom" hidden>
+          <div class="up-tools">
+            <button type="button" class="link-btn" id="upAll" data-i18n="set.upAll">Hammasi</button>
+            <button type="button" class="link-btn" id="upNone" data-i18n="set.upNone">Hech biri</button>
+            <button type="button" class="link-btn" id="upStd" data-i18n="set.upStd">Standart toʻplam</button>
+          </div>
+          <div class="up-grid" id="upGrid"></div>
+        </div>
+      </fieldset>
+
+      <div class="field">
+        <label for="whCert" data-i18n="set.cert">Self-signed sertifikat (ixtiyoriy)</label>
+        <div class="input-row">
+          <input id="whCert" type="file" accept=".pem,.crt,.cer,application/x-pem-file,application/x-x509-ca-cert" aria-describedby="whCertHint">
+          <button type="button" class="btn" id="certClear" hidden data-i18n="set.certClear">Olib tashlash</button>
+        </div>
+        <p class="hint" id="whCertHint" data-i18n="set.certHint">Faqat self-signed sertifikat uchun: ochiq kalit (public key) PEM formatida. Let's Encrypt kabi ishonchli sertifikatlar uchun kerak emas. Fayl ham toʻgʻridan-toʻgʻri Telegramga yuboriladi.</p>
+      </div>
+
+      <label class="check">
+        <input type="checkbox" id="whDrop">
+        <span data-i18n="set.drop">Kutilayotgan yangilanishlarni oʻchirish (drop_pending_updates)</span>
+      </label>
+
+      <div class="form-errors" id="setErrors" role="alert" hidden></div>
+      <div class="actions">
+        <button type="submit" class="btn primary" id="setBtn" data-i18n="set.btn">Webhookni oʻrnatish</button>
+      </div>
+    </form>
+    <div class="result" id="setResult" hidden></div>
+  </section>
+
+  <!-- deleteWebhook -->
+  <section class="card panel" role="tabpanel" id="panel-del" aria-labelledby="tab-del" hidden>
+    <div class="panel-head">
+      <div>
+        <h2 data-i18n="del.title">Webhookni oʻchirish</h2>
+        <p class="muted"><code>deleteWebhook</code> — <span data-i18n="del.desc">bot yana getUpdates (long polling) bilan ishlay oladi.</span></p>
+      </div>
+    </div>
+    <label class="check">
+      <input type="checkbox" id="delDrop">
+      <span data-i18n="set.drop">Kutilayotgan yangilanishlarni oʻchirish (drop_pending_updates)</span>
+    </label>
+    <div class="actions">
+      <button type="button" class="btn danger" id="delBtn" data-i18n="del.btn">Webhookni oʻchirish</button>
+    </div>
+    <div class="result" id="delResult" hidden></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-cta">
+    <p data-i18n="foot.cta">Botingiz uchun ishonchli hosting kerakmi? HTTPS, PHP, Python va Node.js tayyor.</p>
+    <a class="btn primary" href="https://xosting.net/" rel="noopener" data-i18n="foot.ctaBtn">xosting.net hostingi</a>
+  </div>
+  <p class="muted small"><span data-i18n="foot.note">Cookie yoʻq, analitika yoʻq, roʻyxatdan oʻtish yoʻq.</span> © <span id="year">2026</span> xosting.net</p>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<noscript><p class="noscript">JavaScript kerak / Требуется JavaScript / JavaScript is required.</p></noscript>
+</body>
+</html>
