@@ -48,6 +48,30 @@ def test_customers_cannot_create_accounts_or_see_others(
     assert client.get(URL, headers=customer_headers).json()["total"] == 1
 
 
+def test_a_customer_can_never_act_on_another_customers_account(
+    client, staff_headers, customer_id, customer_headers, ispmanager
+):
+    account_id = _create(client, staff_headers, customer_id).json()["account"]["id"]
+    stranger = {"Authorization": f"Bearer {make_token('11111111-1111-1111-1111-111111111111')}"}
+    calls = len(ispmanager.calls)
+
+    assert client.get(f"{URL}/{account_id}", headers=stranger).status_code == 404
+    assert client.get(URL, headers=stranger, params={"user_id": customer_id}).json()["total"] == 0
+    assert client.post(f"{URL}/{account_id}/password", headers=stranger).status_code == 404
+    assert client.post(f"{URL}/{account_id}/login", headers=stranger).status_code == 404
+    # Suspend, resume and terminate are staff-only, even for the owner.
+    for action in ("suspend", "resume"):
+        assert client.post(f"{URL}/{account_id}/{action}", headers=stranger).status_code == 403
+        assert (
+            client.post(f"{URL}/{account_id}/{action}", headers=customer_headers).status_code == 403
+        )
+    assert client.delete(f"{URL}/{account_id}", headers=stranger).status_code == 403
+    assert client.delete(f"{URL}/{account_id}", headers=customer_headers).status_code == 403
+    # Nothing reached the control panel on the stranger's behalf.
+    assert len(ispmanager.calls) == calls
+    assert client.get(f"{URL}/{account_id}", headers=customer_headers).json()["status"] == "active"
+
+
 def test_duplicate_domain_conflicts(client, staff_headers, customer_id):
     assert _create(client, staff_headers, customer_id).status_code == 202
     response = _create(client, staff_headers, customer_id)

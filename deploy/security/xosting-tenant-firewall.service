@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep hosting customers away from Xosting platform services
+After=network-online.target iptables.service ip6tables.service docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/xosting-tenant-firewall
+
+[Install]
+WantedBy=multi-user.target
