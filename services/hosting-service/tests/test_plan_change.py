@@ -128,3 +128,12 @@ def test_termination_event_names_the_subscription(
     )
     [evt] = stream_events(run, redis_client, "hosting.account.terminated")
     assert account["subscription_id"].encode() in evt[b"payload"]
+
+
+def test_plan_preset_check(client):
+    headers = {"X-Internal-Token": INTERNAL_TOKEN}
+    ok = client.get("/internal/v1/hosting/plans/hosting-business", headers=headers)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["preset"] == "business"
+    assert client.get("/internal/v1/hosting/plans/hosting-nope", headers=headers).status_code == 404
+    assert client.get("/internal/v1/hosting/plans/hosting-business").status_code == 403

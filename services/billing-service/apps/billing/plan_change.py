@@ -121,6 +121,32 @@ def quote(subscription: Subscription, plan: Plan, now: datetime | None = None) -
     )
 
 
+# plan features set by the panel preset (deploy/ispmanager/plans.tsv), not by staff in billing
+HOSTING_LIMIT_FEATURES = (
+    "disk_gb",
+    "inodes",
+    "sites",
+    "mailboxes",
+    "databases",
+    "cpu_percent",
+    "ram_mb",
+)
+
+
+def hosting_plan_exists(code: str) -> bool:
+    """Has hosting-service a panel preset to create accounts on hosting plan ``code``."""
+    try:
+        response = requests.get(
+            f"{settings.HOSTING_SERVICE_URL.rstrip('/')}/internal/v1/hosting/plans/{code}",
+            headers={"X-Internal-Token": settings.INTERNAL_API_TOKEN},
+            timeout=settings.PLAN_CHANGE_HTTP_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        logger.warning("plan preset check failed", extra={"error": type(exc).__name__})
+        return False
+    return response.status_code == 200
+
+
 def hosting_fit(subscription: Subscription, plan: Plan) -> list[dict]:
     """Ask hosting-service what the account uses beyond ``plan``'s limits ([] = fits)."""
     if plan.service_type != ServiceType.HOSTING:

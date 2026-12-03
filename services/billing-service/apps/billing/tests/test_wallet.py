@@ -267,7 +267,11 @@ def test_stale_topups_expire(customer_id):
     assert deposit.invoice.status == Invoice.Status.VOID
 
 
-def test_staff_manage_the_plan_catalogue(staff_client, customer_client, plan):
+def test_staff_manage_the_plan_catalogue(staff_client, customer_client, plan, monkeypatch):
+    presets = set()
+    monkeypatch.setattr(
+        "apps.billing.serializers.hosting_plan_exists", lambda code: code in presets
+    )
     created = staff_client.post(
         "/api/v1/billing/manage/plans",
         {
@@ -290,8 +294,30 @@ def test_staff_manage_the_plan_catalogue(staff_client, customer_client, plan):
     public = [p["code"] for p in customer_client.get("/api/v1/billing/plans").json()]
     assert code not in public
 
-    staff_client.patch(f"/api/v1/billing/manage/plans/{code}", {"is_active": True}, format="json")
+    # not on sale until the panel has a preset to create its accounts on
+    refused = staff_client.patch(
+        f"/api/v1/billing/manage/plans/{code}", {"is_active": True}, format="json"
+    )
+    assert refused.status_code == 400, refused.content
+    assert code not in [p["code"] for p in customer_client.get("/api/v1/billing/plans").json()]
+    presets.add(code)
+    on_sale = staff_client.patch(
+        f"/api/v1/billing/manage/plans/{code}", {"is_active": True}, format="json"
+    )
+    assert on_sale.status_code == 200, on_sale.content
     assert code in [p["code"] for p in customer_client.get("/api/v1/billing/plans").json()]
+
+    # the limits are the panel's; name and price are billing's
+    limits = staff_client.patch(
+        f"/api/v1/billing/manage/plans/{code}", {"features": {"disk_gb": 500}}, format="json"
+    )
+    assert limits.status_code == 400, limits.content
+    renamed = staff_client.patch(
+        f"/api/v1/billing/manage/plans/{code}",
+        {"name": "Mega+", "price": "160000", "features": {"disk_gb": 200, "ssl": True}},
+        format="json",
+    )
+    assert renamed.status_code == 200, renamed.content
 
     customer_client.post("/api/v1/billing/subscriptions", {"plan_code": plan.code}, format="json")
     assert staff_client.delete(f"/api/v1/billing/manage/plans/{plan.code}").status_code == 409

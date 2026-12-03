@@ -10,10 +10,12 @@ from .models import (
     InvoiceLine,
     Payment,
     Plan,
+    ServiceType,
     Subscription,
     Wallet,
     WalletTransaction,
 )
+from .plan_change import HOSTING_LIMIT_FEATURES, hosting_plan_exists
 
 BILLING_CYCLES = {"monthly": 1, "yearly": 12}
 
@@ -71,6 +73,7 @@ class ManagedPlanSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs: dict) -> dict:
+        self._check_hosting(attrs)
         if self.instance is None and not attrs.get("code"):
             base = slugify(f"{attrs.get('service_type', 'plan')}-{attrs.get('name', '')}")[:56]
             code, suffix = base or "plan", 2
@@ -84,6 +87,35 @@ class ManagedPlanSerializer(serializers.ModelSerializer):
         ):
             raise serializers.ValidationError({"code": "The plan code cannot be changed."})
         return attrs
+
+    def _check_hosting(self, attrs: dict) -> None:
+        """Hosting limits come from the panel; a plan on sale must be one it can provision."""
+        instance = self.instance
+        service_type = attrs.get("service_type", instance.service_type if instance else "")
+        if service_type != ServiceType.HOSTING:
+            return
+        if instance is not None and "features" in attrs:
+            before, after = instance.features or {}, attrs["features"] or {}
+            changed = [k for k in HOSTING_LIMIT_FEATURES if before.get(k) != after.get(k)]
+            if changed:
+                raise serializers.ValidationError(
+                    {
+                        "features": "Hosting limits ("
+                        + ", ".join(changed)
+                        + ") come from the control panel preset and cannot be changed here."
+                    }
+                )
+        goes_on_sale = attrs.get("is_active", instance.is_active if instance else True)
+        was_on_sale = instance is not None and instance.is_active
+        if goes_on_sale and not was_on_sale:
+            code = attrs.get("code") or (instance.code if instance else "")
+            if not code or not hosting_plan_exists(code):
+                raise serializers.ValidationError(
+                    {
+                        "is_active": "The control panel has no preset for this plan, so it cannot "
+                        "be sold yet. Create the preset first, or save the plan hidden."
+                    }
+                )
 
 
 class SubscriptionSerializer(serializers.ModelSerializer):

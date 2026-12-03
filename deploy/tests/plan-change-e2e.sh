@@ -6,7 +6,7 @@
 #               the ISPmanager account moves to the business preset (disk quota, sites,
 #               mail, databases, CloudLinux CPU/RAM limits)
 #   downgrade:  blocked with the list of problems while the account uses more than the
-#               start plan allows (a second site); allowed once it fits -> back on the
+#               start plan allows (4 sites, start allows 3); allowed once it fits -> back on the
 #               start preset at once and the difference credited to the balance
 #   terminate:  the account is terminated as staff does it -> billing ends the
 #               subscription (cancelled, no renewal, nothing left to pay)
@@ -151,12 +151,12 @@ code=$(req POST "/api/v1/billing/invoices/$(json .invoice.id)/pay-with-balance" 
 check "upgrade invoice paid" "200 paid" "$code $(json .status)"
 for _ in $(seq 60); do [ "$(preset_of "$U")" = business ] && break; sleep 2; done
 check "panel preset" business "$(preset_of "$U")"
-check "disk quota 15 GB" 15360 "$(user_limit "$U" limit_quota)"
-check "sites 5" 5 "$(user_limit "$U" limit_webdomains)"
-check "databases 5" 5 "$(user_limit "$U" limit_db)"
-check "CPU 100%" 100 "$(user_limit "$U" limit_cl_cpu)"
-check "RAM 1024 MB" 1024 "$(user_limit "$U" limit_cl_pmem)"
-check "LVE CPU applied" 100 "$(lvectl list-user 2>/dev/null | awk -v u="$U" '$1==u{print $2}' | head -1)"
+check "disk quota 25 GB" 25600 "$(user_limit "$U" limit_quota)"
+check "sites 10" 10 "$(user_limit "$U" limit_webdomains)"
+check "databases 10" 10 "$(user_limit "$U" limit_db)"
+check "CPU 125%" 125 "$(user_limit "$U" limit_cl_cpu)"
+check "RAM 1536 MB" 1536 "$(user_limit "$U" limit_cl_pmem)"
+check "LVE CPU applied" 125 "$(lvectl list-user 2>/dev/null | awk -v u="$U" '$1==u{print $2}' | head -1)"
 PLAN=""
 for _ in $(seq 30); do  # recorded after the panel change and the inode limit
   req GET /api/v1/hosting/accounts "${CH[@]}" > /dev/null
@@ -169,12 +169,15 @@ req GET "/api/v1/billing/subscriptions/$SUB" "${CH[@]}" > /dev/null
 check "subscription plan" "hosting-business null" "$(json .plan.code) $(json .pending_plan)"
 
 echo "== downgrade business -> start: blocked while it does not fit"
-EXTRA="e2eplan$TS-two.example.com"
-$MGR -m ispmgr webdomain.edit su="$U" sok=ok name="$EXTRA" aliases="" owner="$U" \
-  email="webmaster@$EXTRA" > /dev/null 2>&1
-check "second site created in the panel" 2 "$(sites_of "$U")"
+# start allows 3 sites: 3 more make 4
+EXTRAS=(); for n in 2 3 4; do EXTRAS+=("e2eplan$TS-$n.example.com"); done
+for extra in "${EXTRAS[@]}"; do
+  $MGR -m ispmgr webdomain.edit su="$U" sok=ok name="$extra" aliases="" owner="$U" \
+    email="webmaster@$extra" > /dev/null 2>&1
+done
+check "4 sites in the panel" 4 "$(sites_of "$U")"
 code=$(req GET "/api/v1/billing/subscriptions/$SUB/change-plan?plan_code=hosting-start" "${CH[@]}")
-check "quote says it does not fit" "200 false sites 2 1" \
+check "quote says it does not fit" "200 false sites 4 3" \
   "$code $(json .quote.fits) $(json '.quote.problems[0].resource') $(json '.quote.problems[0].used') $(json '.quote.problems[0].limit')"
 code=$(req POST "/api/v1/billing/subscriptions/$SUB/change-plan" "${CH[@]}" -H 'Content-Type: application/json' \
   -d '{"plan_code":"hosting-start"}')
@@ -222,7 +225,7 @@ fi
 if [ -n "${SHOTS:-}" ]; then cp "$WORK"/out/*.png "$SHOTS"/ 2>/dev/null || true; fi
 
 echo "== downgrade once it fits"
-$MGR -m ispmgr webdomain.delete su="$U" elid="$EXTRA" > /dev/null 2>&1
+for extra in "${EXTRAS[@]}"; do $MGR -m ispmgr webdomain.delete su="$U" elid="$extra" > /dev/null 2>&1; done
 for _ in $(seq 30); do [ "$(sites_of "$U")" = 1 ] && break; sleep 2; done
 req GET /api/v1/billing/wallet "${CH[@]}" > /dev/null
 BEFORE=$(json '.balance | tonumber | floor')
@@ -235,9 +238,9 @@ req GET /api/v1/billing/wallet "${CH[@]}" > /dev/null
 check "difference credited to the balance" "$((BEFORE + CREDIT))" "$(json '.balance | tonumber | floor')"
 for _ in $(seq 60); do [ "$(preset_of "$U")" = start ] && break; sleep 2; done
 check "panel preset" start "$(preset_of "$U")"
-check "disk quota 5 GB" 5120 "$(user_limit "$U" limit_quota)"
-check "CPU 50%" 50 "$(user_limit "$U" limit_cl_cpu)"
-check "RAM 512 MB" 512 "$(user_limit "$U" limit_cl_pmem)"
+check "disk quota 10 GB" 10240 "$(user_limit "$U" limit_quota)"
+check "CPU 75%" 75 "$(user_limit "$U" limit_cl_cpu)"
+check "RAM 768 MB" 768 "$(user_limit "$U" limit_cl_pmem)"
 
 echo "== staff terminates the account -> billing ends the subscription"
 # The same lifecycle call DELETE /api/v1/hosting/accounts/{id} makes for staff.
