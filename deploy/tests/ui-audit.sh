@@ -6,6 +6,8 @@
 #   every page x {dark, light} x {1440 px, 390 px}: screenshot, browser errors, failed API
 #   calls, axe-core WCAG AA checks (colour contrast included), horizontal overflow
 #   the main windows (change plan, pay invoice, new ticket) in both themes
+#   then uses it: every language, theme switch, profile, password, ticket, PDF and CSV,
+#   pay and top-up windows, domain form, sign out (ONLY=look / ONLY=use runs one half)
 #
 #   SHOTS=<dir> deploy/tests/ui-audit.sh     (root on the ISPmanager host)
 #
@@ -190,7 +192,148 @@ async function audit(page, key, { axe = true } = {}) {
   console.log('done', report.length);
 })().catch((e) => { fs.writeFileSync('/out/report.json', JSON.stringify(report, null, 1)); console.log('crash', e.message); process.exit(1); });
 JS
+cat > "$WORK/use.js" <<'JS'
+// What a customer does: every action is checked against what the server then holds.
+const { chromium } = require('playwright');
+const fs = require('fs');
+const E = process.env;
+const results = [];
+const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); };
+const MY_PAGES = ['/dashboard', '/dashboard/services', '/dashboard/domains', '/dashboard/plans', '/dashboard/plans/checkout?plan=business',
+  '/dashboard/billing', '/dashboard/payments', '/dashboard/deposit', '/dashboard/support', '/dashboard/settings'];
+
+(async () => {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  const p = await ctx.newPage();
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(e.message.slice(0, 160)));
+  const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, e.message.split('\n')[0].slice(0, 200)); } };
+
+  await p.goto(E.AUTH + '/?next=' + encodeURIComponent(E.MY + '/dashboard'), { waitUntil: 'networkidle' });
+  await p.fill('input[type=email]', E.EMAIL);
+  await p.fill('input[type=password]', E.PASSWORD);
+  await p.click('button[type=submit]');
+  await p.waitForURL((u) => new URL(u).hostname === new URL(E.MY).hostname, { timeout: 30000 });
+  check('sign in through auth.xosting.net', true);
+
+  // every page in every language: no raw message keys, no "undefined"/"NaN", no crash
+  for (const loc of ['', '/uz-cyrl', '/en', '/ru']) {
+    const bad = [];
+    for (const path of MY_PAGES) {
+      errors.length = 0;
+      await p.goto(E.MY + loc + path, { waitUntil: 'networkidle' });
+      await p.waitForTimeout(500);
+      const text = await p.evaluate(() => document.body.innerText);
+      const raw = text.match(/\b(Dashboard|Common|Metadata|Nav)\.[A-Za-z]+[\w.]*/g) || [];
+      const junk = text.match(/\b(undefined|NaN|null)\b|\[object Object\]|\{[a-z]+\}/g) || [];
+      if (raw.length || junk.length || errors.length) bad.push(`${path}: ${[...raw, ...junk, ...errors].slice(0, 3).join(', ')}`);
+    }
+    check(`all pages read correctly in ${loc || '/uz'}`, bad.length === 0, bad.join(' | '));
+  }
+
+  await step('theme button switches the theme and remembers it', async () => {
+    await p.goto(E.MY + '/dashboard', { waitUntil: 'networkidle' });
+    const before = await p.evaluate(() => document.documentElement.getAttribute('data-theme') || 'dark');
+    await p.getByRole('button', { name: /mavzu|Yorug'|Qorong'i/i }).first().click();
+    const after = await p.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    await p.reload({ waitUntil: 'networkidle' });
+    const kept = await p.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    check('theme button switches the theme and remembers it', after !== before && kept === after, `${before} -> ${after}, after reload ${kept}`);
+  });
+
+  await step('profile name and phone are saved', async () => {
+    await p.goto(E.MY + '/dashboard/settings', { waitUntil: 'networkidle' });
+    await p.fill('#profile-name', 'Aziz Karimovich');
+    await p.fill('#profile-phone', '+998 90 123 45 67');
+    await p.locator('form:has(#profile-name) button[type=submit]').click();
+    await p.waitForTimeout(1500);
+    await p.reload({ waitUntil: 'networkidle' });
+    const name = await p.inputValue('#profile-name'), phone = await p.inputValue('#profile-phone');
+    check('profile name and phone are saved', name === 'Aziz Karimovich' && phone.replace(/\D/g, '') === '998901234567', `${name} / ${phone}`);
+  });
+
+  await step('password change works with the new password only', async () => {
+    const next = E.PASSWORD + 'X9';
+    await p.fill('#password-current', E.PASSWORD);
+    await p.fill('#password-new', next);
+    await p.fill('#password-confirm', next);
+    await p.locator('form:has(#password-current) button[type=submit]').click();
+    await p.waitForTimeout(2000);
+    const login = async (pw) => (await p.request.post(E.API + '/api/v1/auth/token', { headers: { Origin: E.AUTH }, data: { email: E.EMAIL, password: pw, client: 'customer' } })).status();
+    const [n, o] = [await login(next), await login(E.PASSWORD)];
+    check('password change works with the new password only', n === 200 && o !== 200, `new ${n}, old ${o}`);
+  });
+
+  await step('support ticket is sent and listed', async () => {
+    await p.goto(E.MY + '/dashboard/support', { waitUntil: 'networkidle' });
+    await p.getByRole('button', { name: /Yangi murojaat/ }).first().click();
+    await p.fill('#ticket-subject', 'Pochta sozlamalari');
+    await p.fill('#ticket-message', 'Pochta qutisini qanday yarataman? Iltimos yordam bering.');
+    await p.locator('form button[type=submit]').last().click();
+    await p.getByText('Pochta sozlamalari').first().waitFor({ timeout: 15000 });
+    check('support ticket is sent and listed', true);
+  });
+
+  await step('invoice PDF downloads', async () => {
+    await p.goto(E.MY + '/dashboard/billing', { waitUntil: 'networkidle' });
+    const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 20000 }), p.getByRole('button', { name: /PDF/ }).first().click()]);
+    const size = fs.statSync(await dl.path()).size;
+    check('invoice PDF downloads', dl.suggestedFilename().endsWith('.pdf') && size > 1000, `${dl.suggestedFilename()} ${size} bytes`);
+  });
+
+  await step('payments CSV downloads', async () => {
+    await p.goto(E.MY + '/dashboard/payments', { waitUntil: 'networkidle' });
+    const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 20000 }), p.getByRole('button', { name: /CSV/ }).first().click()]);
+    const text = fs.readFileSync(await dl.path(), 'utf8');
+    check('payments CSV downloads', text.includes('ui-audit') && text.split('\n').length >= 3, `${text.split('\n').length} lines`);
+  });
+
+  await step('pay an invoice from the balance', async () => {
+    await p.goto(E.MY + '/dashboard/billing', { waitUntil: 'networkidle' });
+    await p.getByRole('button', { name: /To'lash/ }).first().click();
+    const dialog = p.locator('[role=dialog]').first();
+    await dialog.waitFor();
+    check('pay window explains a short balance', await dialog.getByText(/yetishmaydi|yetarli emas/i).count() > 0);
+    await p.keyboard.press('Escape');
+  });
+
+  await step('top-up rejects an amount below the minimum', async () => {
+    await p.goto(E.MY + '/dashboard/deposit', { waitUntil: 'networkidle' });
+    await p.locator('input[inputmode=numeric], input[name=amount]').first().fill('500');
+    await p.locator('form button[type=submit]').filter({ hasText: "To'lash" }).first().click();
+    await p.waitForTimeout(800);
+    check('top-up rejects an amount below the minimum', new URL(p.url()).hostname === new URL(E.MY).hostname && (await p.getByText(/Minimal|kamida/i).count()) > 0);
+  });
+
+  await step('domain window opens and validates', async () => {
+    await p.goto(E.MY + '/dashboard/domains', { waitUntil: 'networkidle' });
+    await p.getByRole('button', { name: /Domen qo'shish|Domen/ }).first().click();
+    await p.fill('#domain-name', 'not a domain');
+    await p.locator('[role=dialog] button[type=submit]').click();
+    await p.waitForTimeout(800);
+    check('domain window opens and validates', (await p.locator('#domain-name[aria-invalid=true]').count()) > 0);
+  });
+
+  await step('sign out ends the session', async () => {
+    await p.goto(E.MY + '/dashboard', { waitUntil: 'networkidle' });
+    await p.locator('header button:has-text("Aziz")').first().click();
+    await p.locator('button:has-text("Chiqish")').first().click();
+    await p.waitForTimeout(3000);
+    await p.goto(E.MY + '/dashboard', { waitUntil: 'networkidle' });
+    check('sign out ends the session', new URL(p.url()).hostname === new URL(E.AUTH).hostname, p.url());
+  });
+
+  await b.close();
+  fs.writeFileSync('/out/use.json', JSON.stringify(results, null, 1));
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`${results.length - failed}/${results.length} passed`);
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.log('crash', e.message); process.exit(1); });
+JS
 docker run --rm --network host -v "$WORK:/w" -v "$SHOTS:/out" -w /w \
   -e API="$API" -e MY="$MY_ORIGIN" -e AUTH="$AUTH_ORIGIN" -e LANDING="$LANDING" \
-  -e EMAIL="$EMAIL" -e PASSWORD="$PASSWORD" "$PLAYWRIGHT_IMAGE" \
-  sh -c 'npm i -s playwright@1.58.0 axe-core@4 > /dev/null 2>&1; node audit.js' < /dev/null 2>&1 | tail -3
+  -e EMAIL="$EMAIL" -e PASSWORD="$PASSWORD" -e ONLY="${ONLY:-}" "$PLAYWRIGHT_IMAGE" \
+  sh -c 'npm i -s playwright@1.58.0 axe-core@4 > /dev/null 2>&1
+         [ "$ONLY" = use ] || node audit.js | tail -2
+         [ "$ONLY" = look ] || node use.js' < /dev/null 2>&1
