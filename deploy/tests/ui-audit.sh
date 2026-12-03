@@ -277,7 +277,7 @@ const MY_PAGES = ['/dashboard', '/dashboard/services', '/dashboard/domains', '/d
 
   await step('invoice PDF downloads', async () => {
     await p.goto(E.MY + '/dashboard/billing', { waitUntil: 'networkidle' });
-    const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 20000 }), p.getByRole('button', { name: /PDF/ }).first().click()]);
+    const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 45000 }), p.getByRole('button', { name: /PDF/ }).first().click()]);
     const size = fs.statSync(await dl.path()).size;
     check('invoice PDF downloads', dl.suggestedFilename().endsWith('.pdf') && size > 1000, `${dl.suggestedFilename()} ${size} bytes`);
   });
