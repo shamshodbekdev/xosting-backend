@@ -9,6 +9,7 @@ urlpatterns = [
     path("healthz", healthz, name="healthz"),
     path("readyz", readyz, name="readyz"),
     path("metrics", metrics_view, name="metrics"),
+    path("api/v1/auth/analytics/", include("apps.analytics.urls")),
     path("api/v1/auth/", include("apps.accounts.urls")),
     path("api/v1/auth/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/v1/auth/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),

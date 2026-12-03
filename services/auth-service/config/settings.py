@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "apps.core",
     "apps.accounts",
+    "apps.analytics",
 ]
 
 MIDDLEWARE = [
@@ -120,6 +121,7 @@ REST_FRAMEWORK = {
         "refresh": env("THROTTLE_REFRESH", "120/min"),
         "register": env("THROTTLE_REGISTER", "5/min"),
         "password": env("THROTTLE_PASSWORD", "5/min"),
+        "analytics": env("THROTTLE_ANALYTICS", "120/min"),
     },
     "EXCEPTION_HANDLER": "apps.core.exceptions.exception_handler",
 }
@@ -172,3 +174,6 @@ EVENTS_STREAM = env("EVENTS_STREAM", "xosting.events")
 INTERNAL_API_TOKEN = env("INTERNAL_API_TOKEN")
 
 LOGGING = django_logging_config(SERVICE_NAME, env("LOG_LEVEL", "INFO"))
+
+# Statistics count from the day xosting.net went live (admin panel → Statistika)
+ANALYTICS_LAUNCH_AT = env("ANALYTICS_LAUNCH_AT", "2026-12-02T00:00:00+05:00")

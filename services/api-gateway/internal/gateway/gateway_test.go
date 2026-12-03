@@ -185,6 +185,12 @@ func TestAuthenticationPolicy(t *testing.T) {
 	if resp, _ := do(t, http.MethodGet, gw.URL+"/api/v1/support/chat/staff/sessions", "", nil); resp.StatusCode != 401 {
 		t.Fatalf("staff chat requires a token: got %d", resp.StatusCode)
 	}
+	if resp, body := do(t, http.MethodPost, gw.URL+"/api/v1/auth/analytics/collect", "", nil); resp.StatusCode != 200 || body.Service != "auth" {
+		t.Fatalf("public analytics beacon: %d", resp.StatusCode)
+	}
+	if resp, _ := do(t, http.MethodGet, gw.URL+"/api/v1/auth/analytics/summary", "", nil); resp.StatusCode != 401 {
+		t.Fatalf("analytics summary must need a token: %d", resp.StatusCode)
+	}
 	if resp, _ := do(t, http.MethodGet, gw.URL+"/api/v1/support/chat/publicity", "", nil); resp.StatusCode != 401 {
 		t.Fatalf("prefix must not match a longer segment: got %d", resp.StatusCode)
 	}
