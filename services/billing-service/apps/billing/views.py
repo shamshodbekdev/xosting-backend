@@ -13,7 +13,7 @@ from rest_framework.views import APIView
 from apps.payments import services as payments
 from apps.payments.providers.base import ProviderError, ProviderMisconfigured
 
-from . import methods, services, wallet
+from . import methods, plan_change, services, wallet
 from .models import (
     CardTransfer,
     Deposit,
@@ -52,6 +52,11 @@ class Conflict(APIException):
     status_code = status.HTTP_409_CONFLICT
     default_code = "conflict"
     default_detail = "The request conflicts with the current state of the resource."
+
+
+class PlanDoesNotFitError(Conflict):
+    default_code = "plan_does_not_fit"
+    default_detail = "The hosting account uses more than the new plan allows."
 
 
 class InsufficientFundsError(Conflict):
@@ -139,6 +144,41 @@ class SubscriptionViewSet(
                 "invoice": InvoiceSerializer(invoice).data,
             },
             status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(
+        parameters=[OpenApiParameter("plan_code", str, required=True)],
+        request=None,
+        responses=OpenApiResponse(description="Quote: direction, amount, fits, problems"),
+    )
+    @action(detail=True, methods=["get", "post"], url_path="change-plan")
+    def change_plan(self, request, pk=None) -> Response:
+        """GET: what changing to ``plan_code`` costs and whether it fits. POST: do it."""
+        subscription = self.get_object()
+        source = request.query_params if request.method == "GET" else request.data
+        code = str(source.get("plan_code") or "").strip()
+        plan = Plan.objects.filter(code=code).first() if code else None
+        if plan is None:
+            raise ValidationError({"plan_code": ["Unknown plan."]})
+        try:
+            if request.method == "GET":
+                quote = plan_change.preview(subscription, plan)
+                return Response({"quote": quote.as_dict(), "plan": PlanSerializer(plan).data})
+            subscription, quote, invoice = plan_change.change_plan(str(subscription.pk), plan)
+        except plan_change.PlanDoesNotFit as exc:
+            error = PlanDoesNotFitError(str(exc))
+            # numbers stay numbers (APIException would turn every value into a string)
+            error.detail = {"detail": error.detail, "problems": exc.problems}
+            raise error from exc
+        except services.BillingError as exc:
+            raise Conflict(str(exc)) from exc
+        subscription = self.get_queryset().get(pk=subscription.pk)
+        return Response(
+            {
+                "subscription": SubscriptionSerializer(subscription).data,
+                "quote": quote.as_dict(),
+                "invoice": InvoiceSerializer(invoice).data if invoice else None,
+            }
         )
 
     @extend_schema(request=None, responses=SubscriptionSerializer)

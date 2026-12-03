@@ -158,6 +158,16 @@ CELERY_BEAT_SCHEDULE = {
         "task": "billing.expire_card_transfer_deposits",
         "schedule": crontab(minute="*/5"),
     },
+    # hosting-service events (a terminated account ends its subscription at once)
+    "pump-hosting-events": {
+        "task": "billing.pump_hosting_events",
+        "schedule": env_int("HOSTING_EVENTS_PUMP_SECONDS", 15),
+        "options": {"expires": 60},
+    },
+    "expire-unpaid-plan-changes": {
+        "task": "billing.expire_unpaid_plan_changes",
+        "schedule": crontab(minute=50),
+    },
     # Business notices (@Xosting_Notice_bot): read new platform events every few seconds.
     "notices-pump-events": {
         "task": "notices.pump_events",
@@ -240,4 +250,7 @@ NOTICE_CONSUMER_GROUP = env("NOTICE_CONSUMER_GROUP", "billing-notices")
 NOTICE_HTTP_TIMEOUT = env_int("NOTICE_HTTP_TIMEOUT", 15)
 AUTH_SERVICE_URL = env("AUTH_SERVICE_URL", "http://auth-service:8000")
 SUPPORT_SERVICE_URL = env("SUPPORT_SERVICE_URL", "http://support-service:8000")
+HOSTING_SERVICE_URL = env("HOSTING_SERVICE_URL", "http://hosting-service:8000")
+PLAN_CHANGE_HTTP_TIMEOUT = env_int("PLAN_CHANGE_HTTP_TIMEOUT", 30)
+HOSTING_EVENTS_GROUP = env("HOSTING_EVENTS_GROUP", "billing-hosting")
 INTERNAL_API_TOKEN = env("INTERNAL_API_TOKEN", "")

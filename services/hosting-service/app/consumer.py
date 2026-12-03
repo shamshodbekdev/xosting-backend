@@ -7,6 +7,7 @@ consumer turns hosting subscriptions into panel accounts:
     subscription.suspended                           suspend it (unpaid renewal)
     subscription.reactivated                         resume it (renewal paid)
     subscription.expired                             terminate it (cancelled, period over)
+    subscription.plan_changed                        move it to the new plan's preset
 
 Delivery is at-least-once (consumer group ``hosting-service``), so every handler is
 idempotent. A handler that fails on a temporary error (panel down) leaves the event
@@ -27,7 +28,7 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from . import lifecycle
+from . import lifecycle, plans
 from .events import emit
 from .ispmanager import ISPManagerError
 from .models import AccountStatus, HostingAccount
@@ -143,7 +144,7 @@ class BillingEventConsumer:
     # ---------------------------------------------------------------- handlers
     async def handle(self, event: dict[str, str]) -> None:
         etype = event.get("type", "")
-        if etype != "subscription.activated" and etype not in LIFECYCLE:
+        if etype not in ("subscription.activated", "subscription.plan_changed", *LIFECYCLE):
             return
         try:
             payload = json.loads(event.get("payload") or "{}")
@@ -153,6 +154,10 @@ class BillingEventConsumer:
         if etype == "subscription.activated":
             if payload.get("service_type") == "hosting":
                 await self._activate(event, payload, subscription_id)
+            return
+        if etype == "subscription.plan_changed":
+            if payload.get("service_type") == "hosting":
+                await self._change_plan(subscription_id, payload.get("plan_code") or "")
             return
         await self._lifecycle(LIFECYCLE[etype], subscription_id)
 
@@ -236,6 +241,19 @@ class BillingEventConsumer:
                 done = await session.get(HostingAccount, account_id)
                 if done.status == AccountStatus.FAILED:  # panel error: retry the event
                     raise ISPManagerError(done.last_error or "provisioning failed")
+
+    async def _change_plan(self, subscription_id: uuid.UUID, plan_code: str) -> None:
+        if plan_code not in self.state.settings.hosting_plan_presets:
+            raise PermanentError(f"no preset for plan {plan_code}")
+        async with self.state.sessionmaker() as session:
+            account = await session.scalar(
+                select(HostingAccount).where(HostingAccount.subscription_id == subscription_id)
+            )
+            if account is None or account.status == AccountStatus.TERMINATED:
+                return
+            if account.status not in (AccountStatus.ACTIVE, AccountStatus.SUSPENDED):
+                raise ISPManagerError(f"account is {account.status}; retry later")
+            await plans.apply_plan(self.state, session, account, plan_code)
 
     async def _lifecycle(self, target: AccountStatus, subscription_id: uuid.UUID) -> None:
         async with self.state.sessionmaker() as session:

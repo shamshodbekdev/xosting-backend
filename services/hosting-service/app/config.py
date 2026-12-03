@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     db_auto_create: bool = Field(False, description="Create tables on startup (tests/dev only).")
 
     redis_url: str = "redis://localhost:6379/0"
+    # service-to-service calls (billing-service -> /internal/v1/hosting/...)
+    internal_api_token: str = ""
     events_stream: str = "xosting.events"
     billing_consumer_enabled: bool = Field(
         True, description="Create/suspend/resume/terminate accounts from billing events."
@@ -45,7 +47,8 @@ class Settings(BaseSettings):
     hosting_plan_presets: dict[str, str] = {
         "hosting-start": "start",
         "hosting-business": "business",
-        "hosting-pro": "pro",
+        "hosting-premium": "premium",
+        "hosting-ultimate": "ultimate",
     }
 
 

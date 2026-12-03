@@ -204,7 +204,11 @@ def record_payment(
     invoice.save(update_fields=["status", "paid_at", "updated_at"])
     publish_event("invoice.paid", user_id=str(invoice.user_id), payload=_invoice_payload(invoice))
 
-    if invoice.subscription is not None:
+    if invoice.kind == Invoice.Kind.CHANGE:
+        from . import plan_change  # local import: plan_change builds on this module
+
+        plan_change.apply_paid_change(invoice, now)
+    elif invoice.subscription is not None:
         _apply_paid_period(invoice, now)
     elif invoice.kind == Invoice.Kind.TOPUP:
         from . import wallet  # local import: wallet builds on this module
@@ -268,6 +272,42 @@ def cancel_subscription(subscription_id: str) -> Subscription:
     return subscription
 
 
+@transaction.atomic
+def end_subscription(subscription_id: str, *, reason: str) -> Subscription | None:
+    """Stop a subscription now: its service is gone (e.g. staff terminated the hosting).
+
+    Unlike ``cancel_subscription`` (which runs to the end of the paid period) nothing is
+    left to renew or pay: the customer is never charged for it again.
+    """
+    subscription = Subscription.objects.select_for_update().filter(pk=subscription_id).first()
+    if subscription is None:
+        return None
+    now = timezone.now()
+    voided = subscription.invoices.filter(status__in=Invoice.PAYABLE_STATUSES).update(
+        status=Invoice.Status.VOID, updated_at=now
+    )
+    if subscription.status == Subscription.Status.CANCELLED and not voided:
+        return subscription
+    subscription.status = Subscription.Status.CANCELLED
+    subscription.auto_renew = False
+    subscription.cancelled_at = subscription.cancelled_at or now
+    subscription.pending_plan = None
+    subscription.save()
+    publish_event(
+        "subscription.cancelled",
+        user_id=str(subscription.user_id),
+        payload={
+            "subscription_id": str(subscription.id),
+            "status": subscription.status,
+            "reason": reason,
+        },
+    )
+    logger.info(
+        "subscription ended", extra={"subscription_id": str(subscription.id), "reason": reason}
+    )
+    return subscription
+
+
 def generate_renewal_invoices(now: datetime | None = None) -> int:
     """Issue renewal invoices for subscriptions whose period ends soon."""
     now = now or timezone.now()
@@ -308,7 +348,7 @@ def process_overdue_invoices(now: datetime | None = None) -> dict[str, int]:
         newly_overdue = list(
             Invoice.objects.select_for_update(of=("self",))
             .filter(status=Invoice.Status.OPEN, due_at__lt=now)
-            .exclude(kind=Invoice.Kind.TOPUP)
+            .exclude(kind__in=[Invoice.Kind.TOPUP, Invoice.Kind.CHANGE])
             .select_related("subscription")
         )
         for invoice in newly_overdue:

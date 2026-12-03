@@ -18,6 +18,17 @@ import httpx
 logger = logging.getLogger(__name__)
 
 
+# usage key -> list function counted for the account (see ISPManagerClient.usage)
+USAGE_LISTS = {
+    "sites": "webdomain",
+    "domains": "domain",
+    "mail_domains": "emaildomain",
+    "mailboxes": "email",
+    "databases": "db",
+    "ftp_users": "ftp.user",
+}
+
+
 class ISPManagerError(Exception):
     def __init__(self, message: str, *, code: str | None = None, obj: str | None = None) -> None:
         super().__init__(message)
@@ -152,6 +163,38 @@ class ISPManagerClient:
         account given that UID would inherit it.
         """
         await self.call("xosting.apply_limits", elid=username, clear="yes")
+
+    async def preset_limits(self, preset: str) -> dict[str, str]:
+        """The ``limit_*`` values of an ISPmanager preset ("" = unlimited)."""
+        doc = await self.call("preset.edit", elid=preset)
+        if not doc.get("name"):
+            raise ISPManagerError(f"preset {preset} does not exist")
+        return {
+            key: _value(value) or ""
+            for key, value in doc.items()
+            if key.startswith("limit_") and not key.endswith(("_enabled", "_inaccess"))
+        }
+
+    async def change_preset(self, username: str, preset: str) -> None:
+        """Move an existing account to another preset with all of the preset's limits.
+
+        ISPmanager copies a preset's limits only when a user is created, so the limits
+        (disk quota, sites, mail, databases, CloudLinux LVE) are passed explicitly.
+        """
+        limits = await self.preset_limits(preset)
+        await self.call("user.edit", sok="ok", elid=username, preset=preset, **limits)
+
+    async def usage(self, username: str) -> dict[str, int]:
+        """What the account uses now: disk (MB) and the number of each resource."""
+        user = next((u for u in await self.list_users() if u.get("name") == username), None)
+        if user is None:
+            raise ISPManagerError(f"user {username} does not exist")
+        used = {"disk_mb": int(float(user.get("quota_used") or 0))}
+        for key, func in USAGE_LISTS.items():
+            doc = await self.call(func, su=username)
+            elems = doc.get("elem") or []
+            used[key] = len(elems) if isinstance(elems, list) else 1
+        return used
 
     async def list_users(self) -> list[dict[str, Any]]:
         doc = await self.call("user")

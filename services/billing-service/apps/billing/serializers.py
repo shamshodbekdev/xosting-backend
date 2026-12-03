@@ -90,6 +90,11 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     plan = PlanSerializer(read_only=True)
     amount = serializers.SerializerMethodField(help_text="Price of one billing period.")
     open_invoice = serializers.SerializerMethodField(help_text="Latest unpaid invoice, if any.")
+    pending_plan = serializers.SlugRelatedField(
+        slug_field="code",
+        read_only=True,
+        help_text="Plan an unpaid upgrade (change invoice) will switch to.",
+    )
 
     class Meta:
         model = Subscription
@@ -105,6 +110,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "current_period_end",
             "cancelled_at",
             "resource_ref",
+            "pending_plan",
             "open_invoice",
             "created_at",
         ]

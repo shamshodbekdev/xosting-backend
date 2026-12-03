@@ -17,6 +17,16 @@ from app.main import create_app
 JWT_SECRET = "test-jwt-secret-with-at-least-32-bytes!!"
 
 
+LIST_KEYS = {
+    "webdomain": "sites",
+    "domain": "domains",
+    "emaildomain": "mail_domains",
+    "email": "mailboxes",
+    "db": "databases",
+    "ftp.user": "ftp_users",
+}
+
+
 class FakeISPManager:
     """In-memory stand-in for the ISPmanager HTTP API."""
 
@@ -31,6 +41,28 @@ class FakeISPManager:
         # Let's Encrypt: what sslcert reports for the last ordered certificate
         self.cert_state = "processing"
         self.certs = 0
+        # presets (name -> limit_* values, "" = unlimited) and what each user uses
+        self.presets: dict[str, dict[str, str]] = {
+            name: {
+                "limit_quota": quota,
+                "limit_webdomains": sites,
+                "limit_domains": sites,
+                "limit_emaildomains": sites,
+                "limit_emails": mail,
+                "limit_db": dbs,
+                "limit_ftp_users": dbs,
+                "limit_cl_cpu": cpu,
+                "limit_cl_pmem": ram,
+            }
+            for name, quota, sites, mail, dbs, cpu, ram in (
+                ("start", "5120", "1", "1", "1", "50", "512"),
+                ("business", "15360", "5", "10", "5", "100", "1024"),
+                ("premium", "40960", "20", "50", "20", "150", "2048"),
+                ("ultimate", "102400", "", "", "", "200", "3072"),
+                ("pro", "20480", "10", "20", "10", "100", "1024"),
+            )
+        }
+        self.usage: dict[str, dict[str, int]] = {}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         params = {
@@ -43,7 +75,32 @@ class FakeISPManager:
         if func == "user.edit" and "name" in params:
             if params["name"] in self.users:
                 return httpx.Response(200, json={"doc": {"error": {"$type": "exists"}}})
-            self.users[params["name"]] = {"active": True}
+            self.users[params["name"]] = {"active": True, "preset": params.get("preset")}
+        elif func == "user.edit" and "preset" in params:
+            user = self.users[params["elid"]]
+            user["preset"] = params["preset"]
+            user["limits"] = {k: v for k, v in params.items() if k.startswith("limit_")}
+        elif func == "preset.edit":
+            if params["elid"] not in self.presets:
+                return httpx.Response(200, json={"doc": {}})
+            doc = {k: {"$": v} for k, v in self.presets[params["elid"]].items()}
+            doc["limit_quota_enabled"] = {"$": "on"}
+            doc["name"] = {"$": params["elid"]}
+            return httpx.Response(200, json={"doc": doc})
+        elif func == "user":
+            elems = [
+                {
+                    "name": {"$": n},
+                    "quota_used": {"$": str(self.usage.get(n, {}).get("disk_mb", 0))},
+                }
+                for n in self.users
+            ]
+            return httpx.Response(200, json={"doc": {"elem": elems}})
+        elif func in LIST_KEYS and "su" in params:
+            count = self.usage.get(params["su"], {}).get(LIST_KEYS[func], 0)
+            return httpx.Response(
+                200, json={"doc": {"elem": [{"name": {"$": f"x{i}"}} for i in range(count)]}}
+            )
         elif func == "user.suspend":
             self.users[params["elid"]]["active"] = False
         elif func == "user.resume":
@@ -98,6 +155,9 @@ class FakeISPManager:
         return [c["func"] for c in self.calls]
 
 
+INTERNAL_TOKEN = "internal-test-token"
+
+
 def make_token(user_id: str, role: str = "customer") -> str:
     now = datetime.now(UTC)
     return jwt.encode(
@@ -135,6 +195,7 @@ def client(tmp_path, ispmanager, redis_client) -> Iterator[TestClient]:
         ispmanager_username="root",
         ispmanager_password="secret",
         billing_consumer_enabled=False,  # tests drive BillingEventConsumer directly
+        internal_api_token=INTERNAL_TOKEN,
     )
     isp_client = ISPManagerClient(
         settings.ispmanager_url, "root", "secret", transport=httpx.MockTransport(ispmanager.handler)

@@ -107,6 +107,10 @@ class Subscription(TimestampedModel):
     current_period_start = models.DateTimeField(null=True, blank=True)
     current_period_end = models.DateTimeField(null=True, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
+    # upgrade waiting for its "change" invoice to be paid (see plan_change.py)
+    pending_plan = models.ForeignKey(
+        Plan, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     resource_ref = models.CharField(
         max_length=128, blank=True, help_text="Identifier of the provisioned resource."
     )
@@ -140,6 +144,7 @@ class Invoice(TimestampedModel):
         NEW = "new", "New subscription"
         RENEWAL = "renewal", "Renewal"
         TOPUP = "topup", "Balance top-up"
+        CHANGE = "change", "Plan change"
 
     PAYABLE_STATUSES = (Status.OPEN, Status.OVERDUE)
 
@@ -356,6 +361,7 @@ class WalletTransaction(models.Model):
         DEPOSIT = "deposit", "Deposit"
         PAYMENT = "payment", "Invoice payment"
         ADJUSTMENT = "adjustment", "Manual adjustment"
+        CREDIT = "credit", "Plan change credit"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user_id = models.UUIDField(db_index=True)

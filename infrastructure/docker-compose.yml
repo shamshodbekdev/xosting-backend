@@ -180,6 +180,7 @@ services:
       HOSTING_SERVER_NAME: ${HOSTING_SERVER_NAME:-web-01.xosting.net}
       HOSTING_SERVER_IP: ${HOSTING_SERVER_IP:-}
       HOSTING_PLAN_PRESETS: ${HOSTING_PLAN_PRESETS:-}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?}
 
   domain-service:
     <<: *python-service

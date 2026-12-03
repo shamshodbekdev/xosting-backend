@@ -16,7 +16,7 @@ from .config import Settings, get_settings
 from .consumer import BillingEventConsumer
 from .db import Base, create_engine, create_sessionmaker
 from .ispmanager import ISPManagerClient
-from .routers import accounts
+from .routers import accounts, internal
 
 
 async def _check_database(request: Request) -> None:
@@ -83,4 +83,5 @@ def create_app(
     install_error_handlers(app)
     app.include_router(health_router({"database": _check_database, "redis": _check_redis}))
     app.include_router(accounts.router)
+    app.include_router(internal.router)
     return app

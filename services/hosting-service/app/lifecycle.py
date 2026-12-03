@@ -88,6 +88,10 @@ async def transition(
         state,
         f"hosting.account.{target.value}",
         user_id=str(account.user_id),
-        payload={"account_id": str(account.id), "domain": account.domain},
+        payload={
+            "account_id": str(account.id),
+            "domain": account.domain,
+            "subscription_id": str(account.subscription_id) if account.subscription_id else "",
+        },
     )
     return account

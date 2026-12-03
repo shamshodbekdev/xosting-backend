@@ -53,3 +53,17 @@ def expire_stale_topups() -> int:
 )
 def expire_card_transfer_deposits() -> int:
     return wallet.expire_card_transfer_deposits()
+
+
+@shared_task(name="billing.pump_hosting_events", ignore_result=True)
+def pump_hosting_events() -> int:
+    from . import hosting_events
+
+    return hosting_events.pump()
+
+
+@shared_task(name="billing.expire_unpaid_plan_changes", ignore_result=True)
+def expire_unpaid_plan_changes() -> int:
+    from . import plan_change
+
+    return plan_change.expire_unpaid_changes()
