@@ -180,6 +180,12 @@ class ISPManagerClient:
             email=email,
             secure="on",
             ssl_cert="selfsigned",
+            # speed: gzip for text, a week of browser cache for static files
+            srv_gzip="on",
+            gzip_level="5",
+            srv_cache="on",
+            expire_times="expire_times_d",
+            expire_period="7",
         )
 
     async def redirect_to_https(self, owner: str, domain: str) -> None:

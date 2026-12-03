@@ -59,6 +59,7 @@ def test_site_is_created_with_https(client, staff_headers, customer_id, ispmanag
     _create(client, staff_headers, customer_id, "shop.xosting.net")
     site = next(c for c in ispmanager.calls if c["func"] == "webdomain.edit")
     assert (site["secure"], site["ssl_cert"]) == ("on", "selfsigned")
+    assert (site["srv_gzip"], site["srv_cache"], site["expire_period"]) == ("on", "on", "7")
 
 
 def test_off_without_server_ip(client, staff_headers, customer_id, ispmanager, dns):
