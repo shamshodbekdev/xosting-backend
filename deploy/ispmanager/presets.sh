@@ -33,10 +33,16 @@ while read -r name sites mails dbs ftp cron cpu pmem io nproc ep backup disk _in
     backup="$backup" comment="xosting.net plan: $name" >/dev/null
   echo "preset $name: ok"
   # ISPmanager applies a preset only when a user is created: bring existing users of this
-  # plan to the new LVE limits as well
+  # plan to all of its limits as well (disk, sites, mail, databases, LVE), the same way
+  # hosting-service moves an account to another plan (ISPManagerClient.change_preset)
   for user in $($M -m ispmgr user | sed -n "s/.* name=\([^ ]*\) .*preset=$name\b.*/\1/p; s/^name=\([^ ]*\) .*preset=$name\b.*/\1/p" | sort -u); do
-    $M -m ispmgr user.edit sok=ok elid="$user" limit_cl_cpu="$cpu" limit_cl_pmem="$pmem" \
-      limit_cl_io="$io" limit_cl_nproc="$nproc" limit_cl_maxentryprocs="$ep" >/dev/null
+    $M -m ispmgr user.edit sok=ok elid="$user" preset="$name" \
+      limit_webdomains="$(u "$sites")" limit_domains="$(plus1 "$sites")" limit_emaildomains="$(u "$sites")" \
+      limit_emails="$(u "$mails")" limit_db="$(u "$dbs")" limit_db_users="$(u "$dbs")" \
+      limit_ftp_users="$(u "$ftp")" limit_scheduler="$(u "$cron")" \
+      limit_quota="$( [ "$disk" = - ] && echo "" || echo $((disk * 1024)) )" \
+      limit_cl_cpu="$cpu" limit_cl_pmem="$pmem" limit_cl_io="$io" limit_cl_nproc="$nproc" \
+      limit_cl_maxentryprocs="$ep" >/dev/null
     echo "  user $user: limits updated"
   done
 done < "$PLANS"
