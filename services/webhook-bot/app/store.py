@@ -33,10 +33,11 @@ class Store:
         await self.r.delete(f"{P}tok:{uid}")
 
     # ------------------------------------------------------------------ rate limits
-    async def hit(self, uid: int, per_min: int, burst: int = 15, burst_window: int = 5) -> bool:
-        """True if the update may be handled: per-minute limit and a short burst window."""
+    async def hit(self, uid: int, per_min: int, burst: int = 15, burst_window: int = 5, kind: str = "m") -> bool:
+        """True if the update may be handled: per-minute limit and a short burst window,
+        counted separately for messages ("m") and button presses ("c")."""
         now = int(time.time())
-        k1, k2 = f"{P}rl:{uid}:{now // 60}", f"{P}rb:{uid}:{now // burst_window}"
+        k1, k2 = f"{P}rl:{kind}:{uid}:{now // 60}", f"{P}rb:{kind}:{uid}:{now // burst_window}"
         pipe = self.r.pipeline()
         pipe.incr(k1)
         pipe.expire(k1, 70)

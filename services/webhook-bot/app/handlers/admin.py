@@ -362,17 +362,27 @@ async def channels_add(cq: CallbackQuery, state: FSMContext, bot: Bot) -> None:
     await cq.answer()
     await state.set_state(A.channel_add)
     await show(bot, state, cq.message.chat.id,
-               "Kanal @username yoki ID (-100…) yuboring.\nAvval botni kanalga <b>admin</b> qilib qoʻshing — aks holda aʼzolikni tekshira olmaydi.",
+               "Kanal @username, ID (-100…), t.me havolasini yuboring yoki kanaldan postni forward qiling.\n"
+               "Avval botni kanalga <b>admin</b> qilib qoʻshing — aks holda aʼzolikni tekshira olmaydi.",
                kb(back("ad:ch")), cq.message)  # fmt: skip
 
 
 @router.message(A.channel_add)
 async def channels_add_got(message: Message, state: FSMContext, bot: Bot, deps: Deps) -> None:
     raw = (message.text or "").strip()
+    origin = message.forward_origin
     await safe_delete(bot, message.chat.id, message.message_id)
     ref: int | str = raw
-    if raw.startswith("https://t.me/"):
-        ref = "@" + raw.removeprefix("https://t.me/").strip("/")
+    tail = raw.split("t.me/", 1)[1].strip("/") if "t.me/" in raw else None
+    if origin is not None and getattr(origin, "chat", None) is not None:
+        ref = origin.chat.id  # a post forwarded from the channel
+    elif tail is not None and (tail.startswith("+") or tail.startswith("joinchat")):
+        await show(bot, state, message.chat.id,
+                   "⚠️ Taklif havolasidan kanalni aniqlab boʻlmaydi. Kanaldan istalgan postni shu yerga "
+                   "forward qiling yoki kanal ID sini (-100…) yuboring:", kb(back("ad:ch")))  # fmt: skip
+        return
+    elif tail is not None:
+        ref = "@" + tail.split("/")[0]
     elif raw.lstrip("-").isdigit():
         ref = int(raw)
     elif not raw.startswith("@"):
@@ -501,14 +511,10 @@ async def got_text(message: Message, state: FSMContext, bot: Bot, deps: Deps) ->
     text = message.html_text if message.text else ""
     await safe_delete(bot, message.chat.id, message.message_id)
     which = "welcome" if await state.get_state() == A.welcome.state else "promo"
-    if not text or len(text) > 3000:
-        await show(
-            bot,
-            state,
-            message.chat.id,
-            "Matn boʻsh yoki juda uzun (3000 belgigacha). Qayta yuboring:",
-            kb(back("ad:set")),
-        )
+    limit = 3000 if which == "welcome" else 1000  # promo is appended to results: keep room for them
+    if not text or len(text) > limit:
+        await show(bot, state, message.chat.id, f"Matn boʻsh yoki juda uzun ({limit} belgigacha). Qayta yuboring:",
+                   kb(back("ad:set")))  # fmt: skip
         return
     value = parse_welcome(text) if which == "welcome" else text
     for sample in value.values() if isinstance(value, dict) else [value]:

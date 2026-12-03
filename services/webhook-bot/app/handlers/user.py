@@ -45,6 +45,13 @@ async def start(message: Message, state: FSMContext, bot: Bot, deps: Deps, user:
     await send_menu(bot, state, message.chat.id, deps, lang, new=True)
 
 
+@router.message(Command("cancel"))
+async def cancel_cmd(message: Message, state: FSMContext, bot: Bot, deps: Deps, lang: str) -> None:
+    await state.set_state(None)
+    await state.update_data(action=None, wiz=None)
+    await send_menu(bot, state, message.chat.id, deps, lang, new=True)
+
+
 @router.message(Command("lang"))
 async def lang_cmd(message: Message, state: FSMContext, bot: Bot) -> None:
     await show(bot, state, message.chat.id, t("uz", "choose_lang"), lang_kb(), new=True)
@@ -78,6 +85,10 @@ async def sub_check(cq: CallbackQuery, state: FSMContext, bot: Bot, deps: Deps, 
         await cq.answer(t(lang, "subscribe.still"), show_alert=True)
         return
     await cq.answer()
+    u = await deps.db.get_user(cq.from_user.id)
+    if not (u and u.lang):
+        await show(bot, state, cq.message.chat.id, t(lang, "choose_lang"), lang_kb(), cq.message)
+        return
     await send_menu(bot, state, cq.message.chat.id, deps, lang, cq.message)
 
 

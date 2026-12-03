@@ -670,6 +670,12 @@ deploy/xostingctl nginx      # installs conf.d/xosting-bot.conf.inc (placeholder
 * After changing `allowed_updates` or the getMe fields in a new Bot API version, update
   `UPDATE_TYPES` / `FIELDS` in `assets/i18n.js`. Unknown fields are still shown.
 
+Cross-browser smoke test, no token needed (Chromium, Firefox, WebKit/Safari; desktop, phone, and
+a browser without the Clipboard API like Telegram's in-app one; Bot API mocked):
+`deploy/tests/bot-site-smoke.sh` (56 checks). CSS keeps a plain-colour fallback before every
+`color-mix()` so buttons stay visible on browsers older than Chrome 111 / Safari 16.2; copying
+falls back to `execCommand` where the Clipboard API is missing.
+
 ## @xosting_webhook_bot (Telegram version of bot.xosting.net)
 
 `services/webhook-bot` (aiogram 3.34, webhook mode). Compose overlay
@@ -697,7 +703,7 @@ deploy/xostingctl webhook-bot-db                                   # create data
 deploy/xostingctl compose build webhook-bot && deploy/xostingctl compose up -d --no-deps webhook-bot
 deploy/xostingctl logs webhook-bot
 curl -s https://bot.xosting.net/tg/healthz                         # {"ok": true, "postgres": true, ...}
-deploy/tests/webhook-bot-tests.sh       # ruff + 58 tests (wizards, admin access, token deletion,
+deploy/tests/webhook-bot-tests.sh       # ruff + 62 tests (wizards, admin access, token deletion,
                                         # encryption, broadcast) on a throwaway database
 deploy/tests/webhook-bot-live.sh        # live, through the real webhook, with /root/test-bot-token.txt
 ```
@@ -722,8 +728,16 @@ turning it off deletes them. FSM data never contains a token. Logs pass through 
 replaces anything token-shaped with `<token-redacted>` (tracebacks included); the error table
 stores redacted text only. No admin screen or export reads `token_enc`.
 
-**Limits**: per user 60 requests/minute and 15 per 5 seconds by default (panel → Settings); one
-"slow down" a minute, then silence. Admins are exempt. Stale button presses (bot restarted) are
+**Limits**: per user 60 messages/minute and 15 per 5 seconds by default (panel → Settings);
+button presses get three times that (a wizard is many taps) and a limited press always gets a
+short "slow down" toast, never a silent spinner. Updates of one user are handled one at a time,
+so fast taps cannot race on the wizard state. Admins are exempt.
+
+A token is found anywhere in a message, so the whole @BotFather message can be pasted or
+forwarded; a token sent from the menu selects that bot. `/cancel` leaves any step. Language is
+chosen before the mandatory-subscription screen. Channels can be added by @username, ID, public
+t.me link or a forwarded post. A custom welcome/promo text Telegram refuses (too long, broken HTML)
+is sent as plain text instead of failing; promo is capped at 1000 characters. Stale button presses (bot restarted) are
 tolerated instead of failing the action.
 
 **Admin panel** (`/panel`; anyone else gets no reply at all; admin texts in Uzbek): statistics
@@ -735,7 +749,7 @@ mandatory subscription (off by default; the bot must be an admin of each channel
 (maintenance mode, welcome text per language, promo text, rate limits), error log (redacted),
 CSV export of users (no tokens, formula-safe), admins (owner only).
 
-Verified on 2026-12-03: 58/58 tests; live run through the real webhook as the owner's account
+Verified on 2026-12-03: 62/62 tests; live run through the real webhook as the owner's account
 with @Sinov73bot 27/27 (every wizard step and the real effect at Telegram, edit-in-place,
 encrypted session and saved tokens, admin screens, broadcast to the owner only, no errors, no
 token-shaped string in the logs). The live script deletes its chat messages and restores

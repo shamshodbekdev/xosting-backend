@@ -26,7 +26,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=bot.xosting.net" \
 chmod 644 "$WORK/certs/"*.pem
 
 cat > "$WORK/ui.mjs" <<'JS'
-import { chromium, devices } from "playwright";
+import { chromium, firefox, webkit, devices } from "playwright";
 import fs from "node:fs";
 const SITE = process.env.SITE;
 const TOKEN = fs.readFileSync("/secret/token", "utf8").trim();
@@ -37,10 +37,14 @@ const bad = (m) => { fail++; console.log("  \x1b[31mFAIL\x1b[0m " + m); };
 const check = (name, cond, extra = "") => (cond ? ok(name) : bad(name + (extra ? ": " + extra : "")));
 const scrub = (s) => String(s).split(TOKEN).join("<TOKEN>");
 
-const browser = await chromium.launch();
+const ENGINE = process.env.BROWSER || "chromium";
+const browser = await ({ chromium, firefox, webkit }[ENGINE]).launch();
+console.log("browser: " + ENGINE);
 
 async function newPage(opts = {}) {
-  const ctx = await browser.newContext({ ...opts, permissions: ["clipboard-read", "clipboard-write"] });
+  // Clipboard permissions exist only in Chromium; the page must copy without them elsewhere.
+  const perms = ENGINE === "chromium" ? { permissions: ["clipboard-read", "clipboard-write"] } : {};
+  const ctx = await browser.newContext({ ...opts, ...perms });
   const page = await ctx.newPage();
   page.problems = [];
   // Non-2xx answers from Telegram (expected in the error tests) log "Failed to load resource";
@@ -119,9 +123,15 @@ await page.screenshot({ path: `${OUT}/desktop-dark-getme.png`, fullPage: true })
 console.log("== copy raw JSON");
 await box.locator("details.raw summary").click();
 await box.locator(".raw-tools button").click();
-const clip = await page.evaluate(() => navigator.clipboard.readText());
-let parsed = null; try { parsed = JSON.parse(clip); } catch {}
-check("raw JSON copied and parses", parsed && parsed.ok === true && parsed.result.id === me.result.id);
+if (ENGINE === "chromium") {
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  let parsed = null; try { parsed = JSON.parse(clip); } catch {}
+  check("raw JSON copied and parses", parsed && parsed.ok === true && parsed.result.id === me.result.id);
+} else {
+  await page.locator("#toast").waitFor({ state: "visible", timeout: 3000 }).catch(() => {});
+  const toastText = await page.locator("#toast").innerText().catch(() => "");
+  check("copy reports success", toastText === "Nusxa olindi", toastText);
+}
 
 console.log("== setWebhook validation");
 await tab(page, "set");
@@ -270,7 +280,10 @@ check(`no console/CSP errors, no leaks (desktop)`, page.problems.length === 0, p
 await ctx.close();
 
 console.log("== mobile");
-({ ctx, page } = await newPage({ ...devices["iPhone 13"], colorScheme: "dark" }));
+const phone = ENGINE === "firefox"
+  ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 }  // Firefox has no mobile emulation
+  : ENGINE === "webkit" ? devices["iPhone 13"] : devices["Pixel 7"];
+({ ctx, page } = await newPage({ ...phone, colorScheme: "dark" }));
 const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 check("no horizontal scroll on mobile", overflow <= 0, String(overflow));
 await page.fill("#token", TOKEN); await page.click("#meBtn"); await waitResult(page, "meResult");
@@ -290,7 +303,7 @@ console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
 JS
 
-docker run --rm --network host --ipc=host -e SITE="$SITE" \
+docker run --rm --network host --ipc=host -e SITE="$SITE" -e BROWSER="${BROWSER:-chromium}" \
   -v "$WORK:/w" -v "$WORK/certs:/certs:ro" -v "$OUT:/out" -v "$(readlink -f "$TOKEN_FILE"):/secret/token:ro" -w /w \
   "$PLAYWRIGHT_IMAGE" sh -c 'cd /w && npm init -y >/dev/null 2>&1 && npm i --silent playwright@1.58.0 >/dev/null 2>&1 && node ui.mjs'
 rc=$?

@@ -113,7 +113,7 @@ main { max-width: 980px; margin: 0 auto; padding: 0 20px 24px; }
 
 .privacy {
   display: flex; gap: 14px; align-items: flex-start;
-  border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line));
+  border: 1px solid var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line));
   background: var(--ok-bg); border-radius: var(--radius); padding: 16px 18px; margin: 8px 0 18px;
 }
 .privacy > svg { width: 30px; height: 30px; flex: none; fill: none; stroke: var(--ok); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; margin-top: 2px; }
@@ -137,7 +137,7 @@ input[type="text"], input[type="url"], input[type="password"], input[type="numbe
   font: inherit; font-size: 1rem; color: var(--text);
   background: var(--card-2); border: 1px solid var(--line-2); border-radius: 10px;
 }
-input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
 input[aria-invalid="true"] { border-color: var(--bad); }
 input[type="file"] { font: inherit; font-size: .9rem; color: var(--muted); min-width: 0; flex: 1; padding: 8px 0; }
 input[type="file"]::file-selector-button {
@@ -159,9 +159,9 @@ input[type="file"]::file-selector-button {
   border: 1px solid var(--line-2); background: var(--card-2); color: var(--text);
 }
 .btn:hover { border-color: var(--accent); }
-.btn.primary { border: 0; color: var(--on-accent); background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, var(--accent-2))); }
+.btn.primary { border: 0; color: var(--on-accent); background: linear-gradient(135deg, var(--accent), var(--accent)); background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, var(--accent-2))); }
 .btn.primary:hover { filter: brightness(1.08); }
-.btn.danger { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); color: var(--bad); background: var(--bad-bg); }
+.btn.danger { border-color: var(--bad); border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); color: var(--bad); background: var(--bad-bg); }
 .btn.small { min-height: 32px; padding: 0 10px; font-size: .82rem; }
 .btn:disabled { opacity: .6; cursor: progress; }
 .link-btn { background: none; border: 0; padding: 4px 0; color: var(--accent-text); font: 600 .88rem var(--font); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
@@ -194,7 +194,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   display: inline-flex; gap: 8px; align-items: center; cursor: pointer;
   border: 1px solid var(--line-2); border-radius: 999px; padding: 6px 12px; font-size: .9rem; background: var(--card-2);
 }
-.seg label:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--card-2)); }
+.seg label:has(input:checked) { border-color: var(--accent); background: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--card-2)); }
 .seg input { accent-color: var(--accent); margin: 0; }
 .up-tools { display: flex; gap: 16px; margin: 8px 0; }
 .up-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 14px; }
@@ -214,18 +214,18 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .banner { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; border-radius: 10px; padding: 10px 14px; border: 1px solid; }
-.banner.ok { color: var(--ok); background: var(--ok-bg); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
-.banner.bad { color: var(--bad); background: var(--bad-bg); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+.banner.ok { color: var(--ok); background: var(--ok-bg); border-color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.banner.bad { color: var(--bad); background: var(--bad-bg); border-color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
 .banner span { color: var(--text); overflow-wrap: anywhere; }
 .notice { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--line); }
 .notice.ok { color: var(--ok); }
-.notice.warn { color: var(--warn); background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.notice.warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 
 .alert-box {
-  border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent); border-left: 4px solid var(--bad);
+  border: 1px solid var(--bad); border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent); border-left: 4px solid var(--bad);
   background: var(--bad-bg); border-radius: 10px; padding: 12px 14px;
 }
-.alert-box.warn { border-color: color-mix(in srgb, var(--warn) 55%, transparent); border-left-color: var(--warn); background: var(--warn-bg); }
+.alert-box.warn { border-color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); border-left-color: var(--warn); background: var(--warn-bg); }
 .alert-box p { margin: 0 0 6px; }
 .alert-title { font-weight: 700; color: var(--bad); }
 .alert-box.warn .alert-title { color: var(--warn); }
@@ -270,7 +270,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .foot-cta {
   display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;
   padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--line);
-  background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 16%, var(--card)), var(--card));
+  background: linear-gradient(120deg, var(--accent), var(--card)); background: linear-gradient(120deg, color-mix(in srgb, var(--accent) 16%, var(--card)), var(--card));
 }
 .foot-cta p { margin: 0; max-width: 56ch; font-weight: 600; }
 .foot > p { text-align: center; margin-top: 18px; }

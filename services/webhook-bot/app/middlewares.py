@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -90,11 +92,20 @@ def subscribe_kb(lang: str, missing: list[Any]):
 class Gate(BaseMiddleware):
     def __init__(self, deps: Deps):
         self.deps = deps
+        # One update at a time per user: updates are handled in background tasks, and two fast
+        # button presses must not read and write the same wizard state at once.
+        self._locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    def _lock(self, uid: int) -> asyncio.Lock:
+        lock = self._locks.get(uid)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[uid] = lock
+        return lock
 
     async def __call__(
         self, handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]], event: Update, data: dict[str, Any]
     ) -> Any:
-        deps = self.deps
         bot: Bot = data["bot"]
         chat = data.get("event_chat")
         user = data.get("event_from_user")
@@ -112,7 +123,7 @@ class Gate(BaseMiddleware):
         if chat is None or chat.type != "private" or user is None or user.is_bot:
             return None
 
-        # 2. tokens never stay in the chat
+        # 2. tokens never stay in the chat: deleted at once, before waiting for the user's lock
         msg: Message | None = event.message
         if msg is not None and (contains_token(msg.text) or contains_token(msg.caption)):
             deleted = await safe_delete(bot, chat.id, msg.message_id)
@@ -120,6 +131,11 @@ class Gate(BaseMiddleware):
             if not deleted:
                 log.warning("could not delete a token message (user %s)", user.id)
 
+        async with self._lock(user.id):
+            return await self._gate(handler, event, data, bot, chat, user)
+
+    async def _gate(self, handler, event: Update, data: dict[str, Any], bot: Bot, chat, user) -> Any:
+        deps = self.deps
         is_admin = await deps.is_admin(user.id)
         data["is_admin"] = is_admin
         u = await deps.db.touch_user(user.id, user.username, user.first_name, user.last_name)
@@ -134,20 +150,31 @@ class Gate(BaseMiddleware):
 
         if not is_admin:
             s = await deps.db.settings()
-            # 4. rate limit
-            if not await deps.store.hit(user.id, int(s.get("rate_per_min") or 60), int(s.get("burst_per_5s") or 15)):
-                if await deps.store.first_warning(user.id):
+            # 4. rate limit. Button presses get three times the message allowance (a wizard is
+            # many taps), and a limited press always gets a short "slow down" toast instead of
+            # a silent spinner, so the bot never looks dead.
+            per_min, burst = int(s.get("rate_per_min") or 60), int(s.get("burst_per_5s") or 15)
+            cq = event.callback_query
+            allowed = (
+                await deps.store.hit(user.id, max(per_min * 3, 60), burst * 2, kind="c")
+                if cq
+                else await deps.store.hit(user.id, per_min, burst, kind="m")
+            )
+            if not allowed:
+                if cq:
+                    await _answer(cq, t(data["lang"], "slow_down"))
+                elif await deps.store.first_warning(user.id):
                     await _say(bot, event, chat.id, t(data["lang"], "slow_down"))
-                elif event.callback_query:
-                    await _answer(event.callback_query)
                 return None
             # 5. maintenance
             if s.get("maintenance"):
                 await _say(bot, event, chat.id, t(data["lang"], "maintenance"))
                 return None
-            # 6. mandatory subscription (language choice and the check button stay usable)
-            cq = event.callback_query
-            if not (cq and cq.data and (cq.data.startswith("lang:") or cq.data == "sub:check")):
+            # 6. mandatory subscription, once a language is chosen (the language picker comes
+            # first, so the subscribe screen is in the user's language; the language and check
+            # buttons stay usable)
+            exempt = cq and cq.data and (cq.data.startswith("lang:") or cq.data == "sub:check")
+            if u.lang and not exempt:
                 missing = await check_subscriptions(bot, deps, user.id)
                 if missing:
                     await _subscribe_screen(bot, data, chat.id, missing)

@@ -61,9 +61,27 @@ function toast(msg, bad) {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => { n.hidden = true; }, 2200);
 }
+// The Clipboard API is missing or refused in some in-app browsers (Telegram's own included)
+// and on plain HTTP; the old selection + execCommand route still works there.
+function legacyCopy(s) {
+  const ta = document.createElement("textarea");
+  ta.value = s;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed"; ta.style.top = "0"; ta.style.left = "0"; ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select(); ta.setSelectionRange(0, s.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
 async function copyText(s) {
-  try { await navigator.clipboard.writeText(s); toast(t("copied")); }
-  catch { toast(t("copyFail"), true); }
+  let ok = false;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(s); ok = true; } catch { ok = false; }
+  }
+  if (!ok) ok = legacyCopy(s);
+  toast(t(ok ? "copied" : "copyFail"), !ok);
 }
 
 // ------------------------------------------------------------------ theme + language

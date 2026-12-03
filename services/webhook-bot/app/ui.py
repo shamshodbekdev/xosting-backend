@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import html
 import logging
+import re
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
@@ -24,33 +27,61 @@ def cb(text: str, data: str) -> B:
     return B(text=text, callback_data=data)
 
 
+MAX_TEXT = 4096
+
+
+def plain(text: str, limit: int = MAX_TEXT) -> str:
+    """HTML removed and entities decoded, cut to Telegram's limit: the last-resort form."""
+    out = html.unescape(re.sub(r"<[^>]+>", "", text))
+    return out if len(out) <= limit else out[: limit - 1] + "…"
+
+
+def _bad_text(e: TelegramBadRequest) -> bool:
+    m = str(e).lower()
+    return "too long" in m or "can't parse entities" in m or "unsupported start tag" in m
+
+
 async def show(
     bot: Bot, state: FSMContext, chat_id: int, text: str, markup: InlineKeyboardMarkup | None = None,
     message: Message | None = None, new: bool = False,
 ) -> int | None:  # fmt: skip
     """Edits the user's panel message (or `message`, from a button press) in place; sends a
-    new one only when that is impossible. Returns the panel's message id."""
+    new one only when that is impossible. Text Telegram refuses (too long, broken HTML from a
+    custom welcome/promo) is sent as plain text instead of failing. Returns the panel's id."""
     data = await state.get_data()
     mid = message.message_id if message else data.get("panel")
+    variants = [(text, "HTML")] if len(text) <= MAX_TEXT else []
+    variants.append((plain(text), None))
     if mid and not new:
-        try:
-            await bot.edit_message_text(chat_id=chat_id, message_id=mid, text=text, reply_markup=markup)
-            await state.update_data(panel=mid)
-            return mid
-        except TelegramBadRequest as e:
-            if "message is not modified" in str(e):
+        for body, mode in variants:
+            try:
+                await bot.edit_message_text(chat_id=chat_id, message_id=mid, text=body, reply_markup=markup,
+                                            parse_mode=mode)  # fmt: skip
                 await state.update_data(panel=mid)
                 return mid
-            # too old, deleted, or a media message: fall through to a new panel
-        except TelegramRetryAfter as e:
-            log.warning("edit flood wait %ss", e.retry_after)
-            return mid
-    try:
-        sent = await bot.send_message(chat_id, text, reply_markup=markup)
-    except TelegramForbiddenError:
-        return None
-    await state.update_data(panel=sent.message_id)
-    return sent.message_id
+            except TelegramBadRequest as e:
+                if "message is not modified" in str(e):
+                    await state.update_data(panel=mid)
+                    return mid
+                if _bad_text(e):
+                    continue  # try the plain form
+                break  # too old, deleted, or a media message: a new panel
+            except TelegramRetryAfter as e:
+                log.warning("edit flood wait %ss", e.retry_after)
+                await asyncio.sleep(min(e.retry_after, 5))
+                break
+    for body, mode in variants:
+        try:
+            sent = await bot.send_message(chat_id, body, reply_markup=markup, parse_mode=mode)
+        except TelegramForbiddenError:
+            return None
+        except TelegramBadRequest as e:
+            if _bad_text(e) and mode is not None:
+                continue
+            raise
+        await state.update_data(panel=sent.message_id)
+        return sent.message_id
+    return None
 
 
 async def safe_delete(bot: Bot, chat_id: int, message_id: int) -> bool:

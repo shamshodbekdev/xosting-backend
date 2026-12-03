@@ -32,6 +32,14 @@ def extract_token(text: str | None) -> str | None:
     return m.group(1) if m else None
 
 
+def find_token(text: str | None) -> str | None:
+    """The first token-shaped string anywhere in the text: the whole @BotFather message
+    ('Use this token to access the HTTP API: ...') pasted or forwarded is accepted."""
+    if not text:
+        return extract_token(text)
+    return extract_token(text) or (m.group(0) if (m := TOKEN_RE.search(text)) else None)
+
+
 class RedactingFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         return redact(super().format(record))

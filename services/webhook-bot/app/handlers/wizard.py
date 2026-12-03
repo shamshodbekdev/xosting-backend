@@ -10,6 +10,7 @@ import logging
 from html import escape
 
 from aiogram import Bot, F, Router
+from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
@@ -17,7 +18,7 @@ from aiogram.types import CallbackQuery, Message
 from ..crypto import mask
 from ..db import User
 from ..middlewares import Deps
-from ..redact import extract_token
+from ..redact import find_token
 from ..render import (
     UPDATE_TYPES,
     explain,
@@ -115,7 +116,7 @@ async def pick(cq: CallbackQuery, state: FSMContext, bot: Bot, deps: Deps, lang:
 async def got_token(message: Message, state: FSMContext, bot: Bot, deps: Deps, lang: str, user: User) -> None:
     # The gate already deleted the message if it held anything token-shaped.
     chat_id, uid = message.chat.id, message.from_user.id
-    token = extract_token(message.text)
+    token = find_token(message.text) or find_token(message.caption)
     if not token:
         await safe_delete(bot, chat_id, message.message_id)
         await show(bot, state, chat_id, t(lang, "token_bad"), cancel_kb(lang))
@@ -141,8 +142,19 @@ async def got_token(message: Message, state: FSMContext, bot: Bot, deps: Deps, l
         await deps.db.save_bot(uid, me["id"], me.get("username"), me.get("first_name"),
                                deps.cipher.encrypt(token), mask(token))  # fmt: skip
     data = await state.get_data()
-    note = t(lang, "token_deleted_note") + "\n\n" if data.get("action") else ""
+    if data.get("action") in ACTIONS:
+        note = t(lang, "token_deleted_note") + "\n\n"
+    else:
+        note = t(lang, "token_ok_pick", username=escape(me.get("username") or str(me.get("id"))))
     await proceed(bot, state, chat_id, deps, lang, uid, None, note, me_cached=resp)
+
+
+@router.message(StateFilter(None), F.func(lambda m: find_token(m.text) or find_token(m.caption)))
+async def idle_token(message: Message, state: FSMContext, bot: Bot, deps: Deps, lang: str, user: User) -> None:
+    """A token sent from the menu: the gate already deleted the message; take the bot as the
+    session bot and let the user choose what to do with it."""
+    await state.update_data(action=None, wiz=None)
+    await got_token(message, state, bot, deps, lang, user)
 
 
 # ---------------------------------------------------------------------- dispatch to the action

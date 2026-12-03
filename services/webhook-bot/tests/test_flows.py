@@ -181,8 +181,8 @@ async def test_invalid_and_own_token(env):
 
 async def test_token_deleted_in_any_state_and_from_blocked_or_flooding_users(env):
     await start(env)
-    mid = await give_token(env)  # idle state: still deleted, with a note
-    assert t("uz", "token_deleted_note") in env.last_text()
+    mid = await give_token(env)  # idle state: deleted, and the bot is taken as the session bot
+    assert "@test_a_bot" in env.last_text() and "a:set" in env.last_markup()
     await env.deps.db.set_blocked(U, True)
     env.session.reset()
     mid = await env.send(U, f"look {USER_TOKEN2}")
@@ -272,14 +272,17 @@ async def test_rate_limit_and_flood(env):
     assert len(handled) <= 8  # burst limit (8 per 5 s) hits before the per-minute one
 
 
-async def test_callback_burst_answered_silently(env):
+async def test_callback_burst_always_answered(env):
     await start(env)
-    await env.deps.db.set_setting("burst_per_5s", 8)
+    await env.deps.db.set_setting("burst_per_5s", 8)  # buttons: twice that, 16 per 5 s
     env.session.reset()
     for _ in range(20):
         await env.press(U, "m:help")
     assert len(env.session.of("AnswerCallbackQuery")) == 20  # every press is answered (no spinner)
-    assert sum(1 for a in env.alerts() if a == t("uz", "slow_down")) == 1
+    assert (
+        sum(1 for a in env.alerts() if a == t("uz", "slow_down")) == 5
+    )  # 21 presses incl. the language one; each limited press says why
+    assert not any(t("uz", "slow_down") in (m.text or "") for m in env.session.of("SendMessage"))
 
 
 async def test_block_tracking(env):
@@ -321,3 +324,47 @@ async def test_stale_callback_answer_does_not_break_the_action(env):
     await env.press(U, "a:me")
     assert t("uz", "ask_token").split("\n")[0] in env.last_text()
     assert not await env.deps.db.pool.fetchval("SELECT count(*) FROM errors")
+
+
+async def test_botfather_message_accepted_as_token(env):
+    await start(env)
+    await env.press(U, "a:me")
+    mid = await env.send(U, "Done! Congratulations on your new bot.\nUse this token to access the HTTP API:\n"
+                         f"{USER_TOKEN}\nKeep your token secure")  # fmt: skip
+    assert mid in [m.message_id for m in env.session.of("DeleteMessage")]
+    assert "<code>123456789</code>" in env.last_text()  # getMe ran with the token from the text
+
+
+async def test_cancel_command_leaves_the_wizard(env):
+    await start(env)
+    await env.press(U, "a:set")
+    await env.send(U, "/cancel")
+    assert "a:set" in env.last_markup()
+    await env.send(U, "hello")  # no longer read as a token answer
+    assert t("uz", "use_buttons") in env.last_text()
+
+
+async def test_language_is_chosen_before_the_subscribe_screen(env):
+    await env.deps.db.add_channel(-1001234567890, "Xosting News", "xosting_news", None, None)
+    await env.deps.db.set_setting("channels_required", True)
+    await env.send(U, "/start")
+    assert "lang:ru" in env.last_markup()  # not the subscribe screen first
+    await env.press(U, "lang:ru")
+    assert env.last_text() == t("ru", "subscribe")
+
+
+async def test_too_long_or_broken_html_falls_back_to_plain_text(env):
+    from aiogram.exceptions import TelegramBadRequest
+
+    await env.deps.db.set_setting("promo", "<b>promo</b> " + "x" * 5000)
+    calls = []
+
+    def edit(m):
+        calls.append(m.parse_mode)
+        if m.parse_mode is not None or len(m.text) > 4096:
+            return TelegramBadRequest(method=m, message="Bad Request: can't parse entities")
+        return None
+
+    env.session.hooks["EditMessageText"] = edit
+    await start(env)
+    assert len(env.last_text()) <= 4096 and "<b>" not in env.last_text()
