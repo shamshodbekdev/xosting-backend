@@ -342,10 +342,10 @@ refuses it (400). `HOSTING_PLAN_PRESETS` in `.env` maps the four billing codes t
 
 | Plan | Price UZS/mo (yearly, per mo) | Disk | CPU | RAM | Sites | DBs | Mailboxes | Files (inodes) | Backup |
 |---|---|---|---|---|---|---|---|---|---|
-| Start | 12 000 (9 600) | 5 GB | 50 % | 512 MB | 1 | 1 | 1 | 100 000 | no |
-| Business | 29 000 (23 200) | 15 GB | 100 % | 1 GB | 5 | 5 | 10 | 250 000 | yes |
-| Premium | 59 000 (47 200) | 40 GB | 150 % | 2 GB | 20 | 20 | 50 | 500 000 | yes |
-| Ultimate | 99 000 (79 200) | 100 GB | 200 % | 3 GB | unlimited | unlimited | unlimited | 1 000 000 | yes |
+| Start | 12 000 (9 600) | 10 GB | 75 % | 768 MB | 3 | 3 | 5 | 150 000 | no |
+| Business | 29 000 (23 200) | 25 GB | 125 % | 1.5 GB | 10 | 10 | 25 | 300 000 | yes |
+| Premium | 59 000 (47 200) | 60 GB | 175 % | 2.5 GB | 30 | 30 | 100 | 600 000 | yes |
+| Ultimate | 99 000 (79 200) | 150 GB | 250 % | 4 GB | unlimited | unlimited | unlimited | 1 200 000 | yes |
 
 The same figures live in four places, and must stay equal:
 
@@ -656,6 +656,12 @@ deploy/xostingctl nginx      # installs conf.d/xosting-bot.conf.inc (placeholder
 * TLS: certbot webroot `bot.xosting.net` (ECDSA), renewed by `certbot-renew.timer`; the deploy
   hook reloads nginx.
 * Alert bot: `https://bot.xosting.net/` in `https_urls`, `bot.xosting.net:443` in `tls_endpoints`.
+* Test: `deploy/tests/bot-site-e2e.sh [/root/test-bot-token.txt]` drives the live page in
+  headless Chromium (Playwright image) with a real test bot. The token file is mounted read-only
+  and never printed. It covers every function and option, validation, certificate upload, the
+  token never leaving for anything but api.telegram.org, no CSP/console errors, UZ/RU/EN,
+  dark/light and mobile, and it ends with the bot's webhook deleted. Run on 2026-12-03 with
+  @Sinov73bot: 62/62 passed.
 * After changing `allowed_updates` or the getMe fields in a new Bot API version, update
   `UPDATE_TYPES` / `FIELDS` in `assets/i18n.js`. Unknown fields are still shown.
 
