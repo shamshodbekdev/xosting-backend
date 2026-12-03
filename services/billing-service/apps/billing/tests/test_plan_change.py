@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import pytest
 import requests
+from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.utils import timezone
 
@@ -283,3 +284,17 @@ def test_order_for_the_next_free_address_learns_its_address(
     other.refresh_from_db()
     assert sub.resource_ref == "xs7.xosting.net"
     assert other.resource_ref != "xs7.xosting.net"
+
+
+def test_quote_counts_whole_days(plans, customer_id, hosting):
+    """Right after a renewal the whole difference is due, not a few so'm less every minute."""
+    sub = active(customer_id, plans["start"])
+    now = timezone.now()
+    end = now + relativedelta(months=1) - timedelta(minutes=5)
+    Subscription.objects.filter(pk=sub.pk).update(current_period_end=end)
+    sub.refresh_from_db()
+
+    q = plan_change.quote(sub, plans["business"], now=now)
+
+    assert q.amount == plans["business"].price_for(1) - plans["start"].price_for(1)
+    assert q.days_left == (end - (end - relativedelta(months=1))).days

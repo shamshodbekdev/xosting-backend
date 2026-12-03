@@ -106,8 +106,11 @@ def quote(subscription: Subscription, plan: Plan, now: datetime | None = None) -
     start = end - relativedelta(months=subscription.period_months)
     if end <= now:
         raise BillingError("The paid period has ended; renew the subscription first.")
-    share = Decimal((end - now).total_seconds()) / Decimal((end - start).total_seconds())
-    share = min(share, Decimal(1))
+    # whole days, as the customer sees them ("31 days left"): a started day counts in full,
+    # so the price difference does not drift by a few so'm every minute
+    days_left = math.ceil((end - now).total_seconds() / 86400)
+    period_days = round((end - start).total_seconds() / 86400)
+    share = min(Decimal(days_left) / Decimal(period_days), Decimal(1))
     old_price = subscription.plan.price_for(subscription.period_months)
     new_price = plan.price_for(subscription.period_months)
     amount = ((new_price - old_price) * share).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
@@ -116,7 +119,7 @@ def quote(subscription: Subscription, plan: Plan, now: datetime | None = None) -
         amount=amount,
         old_price=old_price,
         new_price=new_price,
-        days_left=math.ceil((end - now).total_seconds() / 86400),
+        days_left=days_left,
         period_end=end,
     )
 

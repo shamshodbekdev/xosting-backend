@@ -17,15 +17,18 @@ from ..db import get_session
 from ..events import emit
 from ..ispmanager import ISPManagerError
 from ..models import AccountStatus, HostingAccount
+from ..plans import LIMITS, PlanError, preset_for
 from ..provisioning import generate_password, generate_username, provision_account
 from ..schemas import (
     AccountCreate,
     AccountCreated,
     AccountOut,
+    AccountUsage,
     Availability,
     Page,
     PanelLogin,
     PasswordReset,
+    ResourceUsage,
 )
 from ..subdomains import AddressError, addresses_for, is_free_address, is_taken, suggest
 
@@ -203,6 +206,35 @@ async def reset_password(
         payload={"account_id": str(account.id), "domain": account.domain},
     )
     return PasswordReset(password=password, panel_url=client.panel_url)
+
+
+@router.get("/{account_id}/usage", response_model=AccountUsage)
+async def account_usage(
+    account_id: uuid.UUID, request: Request, session: Session, principal: CurrentPrincipal
+) -> AccountUsage:
+    """What the account uses now (disk in MB, sites, mailboxes, databases...) and its limits."""
+    account = await _get_account(session, account_id, principal)
+    if account.status not in (AccountStatus.ACTIVE, AccountStatus.SUSPENDED):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"The account is {account.status}.")
+    client = request.app.state.ispmanager
+    try:
+        used = await client.usage(account.panel_username)
+        limits = await client.preset_limits(preset_for(request.app.state, account.plan_code))
+    except PlanError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except ISPManagerError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Control panel is unavailable.") from exc
+    resources = []
+    for resource, key in LIMITS.items():
+        raw = limits.get(key, "")
+        resources.append(
+            ResourceUsage(
+                resource=resource,
+                used=used.get(resource, 0),
+                limit=int(float(raw)) if raw not in ("", None) else None,
+            )
+        )
+    return AccountUsage(account_id=account.id, resources=resources)
 
 
 @router.post("/{account_id}/login", response_model=PanelLogin)

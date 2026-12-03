@@ -6,7 +6,7 @@ import pytest
 
 from app.consumer import PermanentError
 
-from .conftest import INTERNAL_TOKEN
+from .conftest import INTERNAL_TOKEN, make_token
 from .test_consumer import accounts, activated, event, stream_events
 
 FIT = "/internal/v1/hosting/subscriptions/{}/plan-fit"
@@ -137,3 +137,26 @@ def test_plan_preset_check(client):
     assert ok.json()["preset"] == "business"
     assert client.get("/internal/v1/hosting/plans/hosting-nope", headers=headers).status_code == 404
     assert client.get("/internal/v1/hosting/plans/hosting-business").status_code == 403
+
+
+def test_owner_sees_the_account_usage(
+    client, staff_headers, customer_id, customer_headers, ispmanager
+):
+    created = client.post(
+        "/api/v1/hosting/accounts",
+        json={"user_id": customer_id, "plan_code": "hosting-start", "domain": "shop.uz"},
+        headers=staff_headers,
+    ).json()["account"]
+    url = f"/api/v1/hosting/accounts/{created['id']}/usage"
+    ispmanager.usage[created["panel_username"]] = {"disk_mb": 1500, "sites": 2, "mailboxes": 3}
+
+    response = client.get(url, headers=customer_headers)
+
+    assert response.status_code == 200, response.text
+    resources = {r["resource"]: r for r in response.json()["resources"]}
+    assert set(resources) >= {"disk_mb", "sites", "mailboxes", "databases"}
+    assert (resources["disk_mb"]["used"], resources["sites"]["used"]) == (1500, 2)
+    assert resources["mailboxes"]["used"] == 3
+    assert resources["sites"]["limit"] is None or resources["sites"]["limit"] >= 1
+    other = client.get(url, headers={"Authorization": f"Bearer {make_token(str(uuid.uuid4()))}"})
+    assert other.status_code == 404

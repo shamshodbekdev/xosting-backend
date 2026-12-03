@@ -65,6 +65,19 @@ class Availability(BaseModel):
     is_free_address: bool
 
 
+class ResourceUsage(BaseModel):
+    resource: str = Field(
+        description="disk_mb | sites | domains | mail_domains | mailboxes | databases | ftp_users"
+    )
+    used: int
+    limit: int | None = Field(description="None: unlimited")
+
+
+class AccountUsage(BaseModel):
+    account_id: uuid.UUID
+    resources: list[ResourceUsage]
+
+
 class PanelLogin(BaseModel):
     url: str = Field(description="Opens the control panel already signed in. Works once.")
 
