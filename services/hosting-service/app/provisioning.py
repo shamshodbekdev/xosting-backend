@@ -120,6 +120,7 @@ async def provision_account(state: Any, account_id: uuid.UUID, password: str) ->
             user_id=str(account.user_id),
             payload={
                 "account_id": str(account.id),
+                "subscription_id": str(account.subscription_id or ""),
                 "domain": account.domain,
                 "free_subdomain": account.free_subdomain or "",
                 "panel_username": account.panel_username,

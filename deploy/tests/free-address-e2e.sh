@@ -2,11 +2,12 @@
 # End-to-end test of free <name>.xosting.net addresses and the one-click panel login,
 # through the public HTTPS API exactly as my.xosting.net calls it:
 #
-#   availability: free name, platform names refused, own domain gets a free alias, a
-#                 taken name comes back with the nearest free one
+#   availability: a named address, platform and xs<N> names refused, own domain gets the
+#                 next xs<N> alias, a taken name comes back with the next xs<N>
 #   order A:      hosting with no domain (only <name>.xosting.net) -> paid -> the site is
 #                 that address (nginx server_name, answers on the server's IP)
-#   order B:      hosting for the customer's own domain -> the free address is an alias
+#   order B:      hosting for the customer's own domain -> its xs<N>.xosting.net is an alias
+#   (deploy/tests/order-e2e.sh orders xs.xosting.net, the next numbered address, from the page)
 #   login:        POST /accounts/{id}/login -> the link opens ISPmanager signed in, once;
 #                 another customer gets 404
 #   terminate:    users gone, the free address can be ordered again
@@ -127,13 +128,15 @@ echo "== availability"
 code=$(avail "$FREE")
 check "free name is available" "200 true $FREE.xosting.net true" \
   "$code $(json .available) $(json .free_subdomain) $(json .is_free_address)"
-for name in admin login-xosting xosting.net a.b.xosting.net; do
+for name in admin login-xosting xosting.net a.b.xosting.net xs99; do
   avail "$name" > /dev/null
   check "platform name $name refused" "false reserved" "$(json .available) $(json .reason)"
 done
 avail ab > /dev/null; check "too short refused" "false too_short" "$(json .available) $(json .reason)"
 avail "$OWN" > /dev/null
-check "own domain: free alias offered" "true e2eown$TS.xosting.net" "$(json .available) $(json .free_subdomain)"
+OWN_FREE=$(json .free_subdomain)
+[[ "$(json .available) $OWN_FREE" =~ ^true\ xs[0-9]+\.xosting\.net$ ]] \
+  && ok "own domain: numbered free alias offered ($OWN_FREE)" || bad "own domain: $(json .available) $OWN_FREE"
 code=$(curl -sS -o /dev/null -w '%{http_code}' "$API/api/v1/hosting/accounts/availability?domain=x" -H "Origin: $MY_ORIGIN")
 check "availability needs a login" 401 "$code"
 
@@ -201,14 +204,16 @@ done
 
 echo "== the same name again: nearest free one offered"
 avail "$FREE" > /dev/null
-check "taken name" "false taken $FREE-2.xosting.net" "$(json .available) $(json .reason) $(json .free_subdomain)"
+[[ "$(json .available) $(json .reason) $(json .free_subdomain)" =~ ^false\ taken\ xs[0-9]+\.xosting\.net$ ]] \
+  && ok "taken name: next numbered address offered" || bad "taken name: $(json .available) $(json .reason) $(json .free_subdomain)"
 
 echo "== order B: own domain, the free address is an alias"
 order "$OWN"; B_ID=$ACC_ID
-check "domain and its free alias" "$OWN e2eown$TS.xosting.net" "$DOMAIN_ $FREE_"
+[[ "$DOMAIN_ $FREE_" =~ ^$OWN\ xs[0-9]+\.xosting\.net$ ]] \
+  && ok "domain and its numbered free alias ($FREE_)" || bad "domain and alias: $DOMAIN_ $FREE_"
 check "nginx: domain, www and the free alias" \
-  "$(printf '%s\n' "$OWN" "www.$OWN" "e2eown$TS.xosting.net" | sort | xargs)" "$(server_names "$U")"
-check "the site answers on the free alias before its DNS points here" 200 "$(answers "e2eown$TS.xosting.net")"
+  "$(printf '%s\n' "$OWN" "www.$OWN" "$FREE_" | sort | xargs)" "$(server_names "$U")"
+check "the site answers on the free alias before its DNS points here" 200 "$(answers "$FREE_")"
 
 echo "== one-click panel login"
 code=$(req "$MY_ORIGIN" "$CJAR" POST "/api/v1/hosting/accounts/$A_ID/login" "${CH[@]}")

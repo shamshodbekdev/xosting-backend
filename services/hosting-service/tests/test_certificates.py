@@ -91,11 +91,11 @@ def test_free_address_certificate_and_redirect(
 def test_own_domain_covered_once_its_dns_points_here(
     client, staff_headers, customer_id, ispmanager, dns, auto_ssl
 ):
-    dns.add("mysite.xosting.net")
+    dns.add("xs1.xosting.net")
     account = _create(client, staff_headers, customer_id, "mysite.uz")
-    assert account["free_subdomain"] == "mysite.xosting.net"
+    assert account["free_subdomain"] == "xs1.xosting.net"
     (first,) = _orders(ispmanager)
-    assert first["domain"] == "mysite.xosting.net"  # the domain does not point here yet
+    assert first["domain"] == "xs1.xosting.net"  # the domain does not point here yet
 
     ispmanager.cert_state = "issued"
     _sync(client, account["id"])
@@ -103,7 +103,7 @@ def test_own_domain_covered_once_its_dns_points_here(
 
     dns.update({"mysite.uz", "www.mysite.uz"})  # the customer changed the domain's DNS
     _sync(client, account["id"])
-    assert _orders(ispmanager)[-1]["domain"] == "mysite.uz www.mysite.uz mysite.xosting.net"
+    assert _orders(ispmanager)[-1]["domain"] == "mysite.uz www.mysite.uz xs1.xosting.net"
     _sync(client, account["id"])
     assert len(_redirects(ispmanager)) == 1
 

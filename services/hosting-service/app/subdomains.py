@@ -1,8 +1,10 @@
 """Free ``<label>.xosting.net`` addresses.
 
-Every hosting account gets one. A customer without a domain orders hosting on the free
-address itself (it becomes the main site); a customer with a domain gets it as an alias of
-the main site, so the site works before the domain's DNS points here.
+Every hosting account gets one, numbered: ``xs1.xosting.net``, ``xs2.xosting.net``... A
+customer who orders hosting without a domain orders ``xs.xosting.net`` (AUTO_LABEL), gets
+the next number, and it becomes the main site; a customer with a domain gets the next
+number as an alias of the main site, so the site works before the domain's DNS points
+here. ``xs<number>`` labels cannot be chosen by name.
 
 Labels are short, plain and cannot imitate the platform: names of our own hosts, mail
 words and anything containing "xosting" are reserved (customer sites live under the same
@@ -12,7 +14,6 @@ domain as the dashboard, so a "login-xosting.xosting.net" would be a ready phish
 from __future__ import annotations
 
 import re
-import secrets
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +23,8 @@ from .models import AccountStatus, HostingAccount
 MIN_LENGTH = 3
 MAX_LENGTH = 40
 _LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
+AUTO_LABEL = "xs"  # ordering xs.<zone> means "the next numbered address"
+_NUMBERED_RE = re.compile(rf"^{AUTO_LABEL}([0-9]+)$")
 
 # names of our own hosts and services, mail words and payment brands: a customer site with
 # one of them would pass for the platform itself
@@ -133,7 +136,7 @@ def label_problem(label: str) -> str | None:
         return "too_short"
     if len(label) > MAX_LENGTH or not _LABEL_RE.match(label) or "--" in label:
         return "invalid"
-    if label in RESERVED or "xosting" in label:
+    if label in RESERVED or "xosting" in label or _NUMBERED_RE.match(label):
         return "reserved"
     return None
 
@@ -159,30 +162,34 @@ async def is_taken(session: AsyncSession, address: str) -> bool:
     return holder is not None
 
 
-async def suggest(session: AsyncSession, seed: str, zone: str) -> str:
-    """A free address derived from ``seed`` (``example.uz`` -> ``example.<zone>``).
-
-    Tries the plain name, then the name with the domain's zone (``example-uz``), then
-    numbered variants, and finally a random one: it always returns an address.
-    """
+async def next_numbered(session: AsyncSession, zone: str) -> str:
+    """The next ``xs<N>.<zone>``: one above the highest number any account holds."""
     suffix = zone_suffix(zone)
-    parts = seed.lower().split(".")
-    base = slugify(parts[0])
-    if label_problem(base) == "too_short":
-        base = f"{base}-site" if base else "site"
-    if label_problem(base) == "reserved":
-        base = f"{base.replace('xosting', 'x')}-site".strip("-")
-    candidates = [base]
-    if len(parts) > 1:
-        candidates.append(slugify(f"{parts[0]}-{parts[-1]}"))
-    candidates += [f"{base[: MAX_LENGTH - 3]}-{n}" for n in range(2, 10)]
-    for label in candidates:
-        if label_problem(label) is None and not await is_taken(session, label + suffix):
-            return label + suffix
-    while True:
-        label = f"site-{secrets.token_hex(3)}"
-        if not await is_taken(session, label + suffix):
-            return label + suffix
+    pattern = f"{AUTO_LABEL}%{suffix}"
+    rows = await session.execute(
+        select(HostingAccount.free_subdomain, HostingAccount.domain).where(
+            or_(
+                HostingAccount.free_subdomain.like(pattern),
+                HostingAccount.domain.like(pattern),
+            )
+        )
+    )
+    highest = 0
+    for row in rows:
+        for address in row:
+            label = address[: -len(suffix)] if address and address.endswith(suffix) else ""
+            if match := _NUMBERED_RE.match(label):
+                highest = max(highest, int(match.group(1)))
+    number = highest + 1
+    while await is_taken(session, f"{AUTO_LABEL}{number}{suffix}"):
+        number += 1
+    return f"{AUTO_LABEL}{number}{suffix}"
+
+
+async def suggest(session: AsyncSession, seed: str, zone: str) -> str:
+    """The free address given with an order: always the next numbered one."""
+    del seed  # addresses are numbered, not derived from the customer's domain
+    return await next_numbered(session, zone)
 
 
 class AddressError(ValueError):
@@ -204,6 +211,9 @@ async def addresses_for(
     took between the availability check and the payment.
     """
     suffix = zone_suffix(zone)
+    if domain == f"{AUTO_LABEL}{suffix}":
+        domain = await next_numbered(session, zone)
+        return domain, domain
     if is_free_address(domain, zone):
         label = domain[: -len(suffix)]
         if problem := label_problem(label):

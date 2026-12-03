@@ -254,3 +254,32 @@ def test_terminated_hosting_ends_the_subscription(plans, customer_id, fake_redis
     assert services.generate_renewal_invoices(sub.current_period_end - timedelta(days=1)) == 0
     assert hosting_events.pump() == 0  # acknowledged
     services.end_subscription(str(sub.id), reason="again")  # idempotent
+
+
+def test_order_for_the_next_free_address_learns_its_address(
+    plans, customer_id, fake_redis, monkeypatch
+):
+    monkeypatch.setattr(hosting_events, "get_redis", lambda: fake_redis)
+    sub = active(customer_id, plans["start"])
+    Subscription.objects.filter(pk=sub.pk).update(resource_ref="xs.xosting.net")
+    other = active(customer_id, plans["business"])  # an own domain keeps its name
+    hosting_events.pump()
+
+    for subscription in (sub, other):
+        fake_redis.xadd(
+            settings.EVENTS_STREAM,
+            {
+                "id": str(uuid.uuid4()),
+                "type": "hosting.account.provisioned",
+                "source": "hosting-service",
+                "user_id": customer_id,
+                "payload": json.dumps(
+                    {"subscription_id": str(subscription.id), "domain": "xs7.xosting.net"}
+                ),
+            },
+        )
+    assert hosting_events.pump() == 2
+    sub.refresh_from_db()
+    other.refresh_from_db()
+    assert sub.resource_ref == "xs7.xosting.net"
+    assert other.resource_ref != "xs7.xosting.net"

@@ -1,6 +1,8 @@
 """hosting-service events that change billing.
 
     hosting.account.terminated   end the subscription now (staff terminated the account)
+    hosting.account.provisioned  an order for the next free address (xs.xosting.net) learns
+                                 the address it was given (xs12.xosting.net)
 
 A Celery beat task reads the shared Redis stream through its own consumer group and
 acknowledges an entry only after it was handled, so a failure is retried on the next run.
@@ -17,6 +19,7 @@ from apps.core.redis import get_redis
 from apps.notices.stream import decode
 
 from . import services
+from .models import Subscription
 
 logger = logging.getLogger(__name__)
 
@@ -34,11 +37,20 @@ def ensure_group(redis) -> None:
             raise
 
 
+AUTO_ADDRESS = "xs.xosting.net"
+
+
 def handle(evt: dict) -> None:
+    payload = evt["payload"]
+    subscription_id = payload.get("subscription_id")
+    if not subscription_id:
+        return
     if evt["type"] == "hosting.account.terminated":
-        subscription_id = evt["payload"].get("subscription_id")
-        if subscription_id:
-            services.end_subscription(subscription_id, reason="hosting_terminated")
+        services.end_subscription(subscription_id, reason="hosting_terminated")
+    elif evt["type"] == "hosting.account.provisioned" and payload.get("domain"):
+        Subscription.objects.filter(pk=subscription_id, resource_ref=AUTO_ADDRESS).update(
+            resource_ref=payload["domain"]
+        )
 
 
 def pump(*, batch: int = 100, max_batches: int = 20) -> int:

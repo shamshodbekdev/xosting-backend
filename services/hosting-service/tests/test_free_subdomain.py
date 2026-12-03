@@ -44,6 +44,8 @@ def _site_call(ispmanager):
         ("webmail", "reserved"),
         ("login-xosting", "reserved"),
         ("xostingnet", "reserved"),
+        ("xs12", "reserved"),
+        ("xsite", None),
     ],
 )
 def test_label_rules(label, problem):
@@ -63,10 +65,10 @@ def test_own_domain_gets_free_address_as_alias(client, staff_headers, customer_i
     body = _create(client, staff_headers, customer_id, "shop.uz").json()["account"]
 
     assert body["domain"] == "shop.uz"
-    assert body["free_subdomain"] == "shop.xosting.net"
+    assert body["free_subdomain"] == "xs1.xosting.net"
     site = _site_call(ispmanager)
     assert site["name"] == "shop.uz"
-    assert site["aliases"] == "www.shop.uz shop.xosting.net"
+    assert site["aliases"] == "www.shop.uz xs1.xosting.net"
 
 
 def test_free_address_alone_is_the_site(client, staff_headers, customer_id, ispmanager):
@@ -79,13 +81,21 @@ def test_free_address_alone_is_the_site(client, staff_headers, customer_id, ispm
     assert site["aliases"] == ""  # no www.<name>.xosting.net
 
 
-def test_same_name_on_another_zone_gets_its_own_free_address(client, staff_headers, customer_id):
+def test_free_addresses_are_numbered(client, staff_headers, customer_id, ispmanager):
     _create(client, staff_headers, customer_id, "shop.uz")
     second = _create(client, staff_headers, customer_id, "shop.com").json()["account"]
-    third = _create(client, staff_headers, customer_id, "shop.org").json()["account"]
+    auto = _create(client, staff_headers, customer_id, "xs.xosting.net").json()["account"]
 
-    assert second["free_subdomain"] == "shop-com.xosting.net"
-    assert third["free_subdomain"] == "shop-org.xosting.net"
+    assert second["free_subdomain"] == "xs2.xosting.net"
+    assert auto["domain"] == auto["free_subdomain"] == "xs3.xosting.net"
+    # a released number is not handed out below the highest one in use
+    client.delete(f"{URL}/{second['id']}", headers=staff_headers)
+    fourth = _create(client, staff_headers, customer_id, "xs.xosting.net").json()["account"]
+    assert fourth["domain"] == "xs4.xosting.net"
+
+
+def test_numbered_addresses_cannot_be_ordered_by_name(client, staff_headers, customer_id):
+    assert _create(client, staff_headers, customer_id, "xs7.xosting.net").status_code == 422
 
 
 def test_platform_names_cannot_be_ordered(client, staff_headers, customer_id):
@@ -93,13 +103,13 @@ def test_platform_names_cannot_be_ordered(client, staff_headers, customer_id):
         assert _create(client, staff_headers, customer_id, domain).status_code == 422, domain
 
 
-def test_reserved_seed_gets_a_safe_free_address(client, staff_headers, customer_id):
+def test_reserved_seed_gets_a_numbered_free_address(client, staff_headers, customer_id):
     body = _create(client, staff_headers, customer_id, "admin.uz").json()["account"]
-    assert body["free_subdomain"] == "admin-site.xosting.net"
+    assert body["free_subdomain"] == "xs1.xosting.net"
 
 
 def test_taken_free_address_conflicts_for_staff(client, staff_headers, customer_id):
-    _create(client, staff_headers, customer_id, "shop.uz")  # holds shop.xosting.net
+    _create(client, staff_headers, customer_id, "shop.xosting.net")
     assert _create(client, staff_headers, customer_id, "shop.xosting.net").status_code == 409
 
 
@@ -131,16 +141,23 @@ def test_availability(client, staff_headers, customer_id, customer_headers):
     assert (own["domain"], own["available"], own["free_subdomain"]) == (
         "shop.uz",
         True,
-        "shop.xosting.net",
+        "xs1.xosting.net",
+    )
+    auto = _available(client, customer_headers, "xs")
+    assert (auto["domain"], auto["available"], auto["free_subdomain"]) == (
+        "xs1.xosting.net",
+        True,
+        "xs1.xosting.net",
     )
     assert own["is_free_address"] is False
 
     _create(client, staff_headers, customer_id, "shop.uz")
+    _create(client, staff_headers, customer_id, "shop.xosting.net")
     taken = _available(client, customer_headers, "shop")
     assert (taken["available"], taken["reason"], taken["free_subdomain"]) == (
         False,
         "taken",
-        "shop-2.xosting.net",
+        "xs2.xosting.net",
     )
     hosted = _available(client, customer_headers, "shop.uz")
     assert (hosted["available"], hosted["reason"]) == (False, "taken")
@@ -166,7 +183,7 @@ def test_paid_order_for_a_taken_free_address_gets_the_nearest_one(
 
     accounts = client.get(URL, headers=staff_headers).json()["items"]
     mine = next(a for a in accounts if a["subscription_id"] == sub)
-    assert mine["domain"] == mine["free_subdomain"] == "shop-2.xosting.net"
+    assert mine["domain"] == mine["free_subdomain"] == "xs1.xosting.net"
     assert mine["status"] == "active"
 
 
