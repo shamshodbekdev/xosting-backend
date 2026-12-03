@@ -14,6 +14,10 @@ PostgreSQL, Exim/Dovecot and the iptables firewall. The platform fits around it:
 * The gateway listens on `127.0.0.1:8088` (`GATEWAY_PORT`), PostgreSQL on `127.0.0.1:5433`,
   Redis on `127.0.0.1:6380`, so ISPmanager's Apache (8080) and the customers'
   PostgreSQL (5432) keep their ports.
+* Redis requires `REDIS_PASSWORD` from `.env` (`requirepass`): every service connects with
+  `redis://:${REDIS_PASSWORD}@redis:6379/<db>`, and `redis-cli` inside the container
+  authenticates through `REDISCLI_AUTH`. To change it: edit `.env`, then
+  `deploy/xostingctl compose up -d --wait` (all services reconnect).
 
 ## Layout
 
