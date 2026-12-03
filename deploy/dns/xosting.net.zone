@@ -1,0 +1,23 @@
+; xosting.net records as ISPmanager held them in its local zone, exported 2026-12-03 when that zone
+; was removed so customers can get free <name>.xosting.net sites. The public zone is at Spaceship:
+; this is the reference for what to add there (DKIM, SPF, DMARC, MX are not public yet).
+ns1.xosting.net.               3600  IN A    82.23.250.213
+xosting.net.                   3600  IN A    82.23.250.213
+www.xosting.net.               3600  IN A    82.23.250.213
+ftp.xosting.net.               3600  IN A    82.23.250.213
+mail.xosting.net.              3600  IN A    82.23.250.213
+smtp.xosting.net.              3600  IN A    82.23.250.213
+pop.xosting.net.               3600  IN A    82.23.250.213
+ns2.xosting.net.               3600  IN A    82.23.250.213
+auth.xosting.net.              3600  IN A    82.23.250.213
+my.xosting.net.                3600  IN A    82.23.250.213
+admin.xosting.net.             3600  IN A    82.23.250.213
+api.xosting.net.               3600  IN A    82.23.250.213
+isp.xosting.net.               3600  IN A    82.23.250.213
+xosting.net.                   3600  IN CAA  0 issue  letsencrypt.org
+xosting.net.                   3600  IN MX   10 mail.xosting.net.
+xosting.net.                   3600  IN NS   ns1.xosting.net.
+xosting.net.                   3600  IN NS   ns2.xosting.net.
+xosting.net.                   3600  IN TXT  "v=spf1 ip4:82.23.250.213 a mx ~all"
+dkim._domainkey.xosting.net.   3600  IN TXT  "v=DKIM1; k=rsa; s=email; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs9BztskpYKIHxpggW7ajmCZ7NMXCy/vgJMJIn+c0I7Op5CKAh/dRC2nqxrE4SN/Jnnj6Nbecca7Y6g+oBs1qHHBOZ5VUyb5camKI8bL5RHxDBFqMPpitl5QaOKSglCY6xCQNITdy841A/2utzQ+YRejD44Jrpsc6IdpoWKA10n8BcYrgousOlhuCcm1AHavMLtg42Tj2/8T7jCoClOXm8oCACKfExcYKgMXjSpROLfAlNU86YgiSGKL3aZJ24nzh9NfPsgpvjD48MM/YxQab1APQtJCpR3n0vd1NtMckSIRV37anPtpmnLsK5QeBozFnB43Q/gdKrA5HkzDTeq7/BwIDAQAB"
+_dmarc.xosting.net.            3600  IN TXT  "v=DMARC1; p=none; aspf=r; sp=none"

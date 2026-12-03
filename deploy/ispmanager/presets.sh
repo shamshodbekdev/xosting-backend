@@ -12,12 +12,15 @@ set -euo pipefail
 M=/usr/local/mgr5/sbin/mgrctl
 existing=" $($M -m ispmgr preset | sed -n 's/.*name=\([^ ]*\).*/\1/p' | tr '\n' ' ') "
 u() { [ "$1" = "-" ] && echo "" || echo "$1"; }
+# DNS zones: one more than sites. Every account gets a free <name>.xosting.net address as an
+# alias of its main site (hosting-service), and ISPmanager counts the alias as its own zone.
+plus1() { [ "$1" = "-" ] && echo "" || echo $(($1 + 1)); }
 PLANS="$(dirname "${BASH_SOURCE[0]}")/plans.tsv"
 while read -r name sites mails dbs ftp cron cpu pmem io nproc ep backup disk _inodes; do
   [ -z "$name" ] || [ "${name#\#}" != "$name" ] && continue
   elid=(); [[ "$existing" == *" $name "* ]] && elid=(elid="$name")
   $M -m ispmgr preset.edit sok=ok "${elid[@]}" name="$name" \
-    limit_webdomains="$(u "$sites")" limit_domains="$(u "$sites")" limit_emaildomains="$(u "$sites")" \
+    limit_webdomains="$(u "$sites")" limit_domains="$(plus1 "$sites")" limit_emaildomains="$(u "$sites")" \
     limit_emails="$(u "$mails")" limit_db="$(u "$dbs")" limit_db_users="$(u "$dbs")" \
     limit_ftp_users="$(u "$ftp")" limit_scheduler="$(u "$cron")" \
     limit_quota="$( [ "$disk" = - ] && echo "" || echo $((disk * 1024)) )" \

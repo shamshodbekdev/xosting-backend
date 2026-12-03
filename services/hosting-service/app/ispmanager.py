@@ -157,12 +157,25 @@ class ISPManagerClient:
         ]
 
     # ---- web domains ---------------------------------------------------------
-    async def create_web_domain(self, domain: str, owner: str, email: str) -> None:
+    async def create_web_domain(
+        self, domain: str, owner: str, email: str, aliases: list[str] | None = None
+    ) -> None:
+        """The account's site. ``aliases`` default to ``www.<domain>``."""
+        names = [f"www.{domain}"] if aliases is None else aliases
         await self.call(
             "webdomain.edit",
             sok="ok",
             name=domain,
-            aliases=f"www.{domain}",
+            aliases=" ".join(names),
             owner=owner,
             email=email,
         )
+
+    # ---- sessions ------------------------------------------------------------
+    async def new_session_key(self, username: str, key: str) -> None:
+        """Register a one-time login key for ``username``.
+
+        The browser then opens ``/ispmgr?func=auth&username=<u>&key=<key>`` and lands in
+        the panel signed in as that user; ISPmanager accepts the key once.
+        """
+        await self.call("session.newkey", username=username, key=key)

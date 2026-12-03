@@ -38,6 +38,16 @@ def generate_username(domain: str) -> str:
     return f"u{stem}{secrets.token_hex(2)}"
 
 
+def site_aliases(account: HostingAccount) -> list[str]:
+    """``www.<domain>`` plus the free address, unless the free address is the site itself."""
+    if account.free_subdomain and account.free_subdomain == account.domain:
+        return []
+    aliases = [f"www.{account.domain}"]
+    if account.free_subdomain:
+        aliases.append(account.free_subdomain)
+    return aliases
+
+
 async def provision_account(state: Any, account_id: uuid.UUID, password: str) -> None:
     """Create the panel user and web domain, then flip the account to ``active``.
 
@@ -66,6 +76,7 @@ async def provision_account(state: Any, account_id: uuid.UUID, password: str) ->
                     account.domain,
                     owner=account.panel_username,
                     email=f"webmaster@{account.domain}",
+                    aliases=site_aliases(account),
                 )
             except ISPManagerError as exc:
                 if not exc.already_exists:
@@ -109,6 +120,7 @@ async def provision_account(state: Any, account_id: uuid.UUID, password: str) ->
             payload={
                 "account_id": str(account.id),
                 "domain": account.domain,
+                "free_subdomain": account.free_subdomain or "",
                 "panel_username": account.panel_username,
                 "panel_url": client.panel_url,
                 "server": account.server,

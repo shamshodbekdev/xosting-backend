@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     ispmanager_verify_tls: bool = True
     ispmanager_timeout_seconds: float = 20.0
     hosting_server_name: str = "web-01.xosting.net"
+    # every account gets <label>.<zone> (app/subdomains.py); DNS: *.<zone> A -> this server
+    free_subdomain_zone: str = "xosting.net"
+    # the panel as customers' browsers reach it (one-click login); empty = ispmanager_url
+    panel_public_url: str = ""
 
     # plan code (billing-service) -> ISPmanager preset (template)
     hosting_plan_presets: dict[str, str] = {

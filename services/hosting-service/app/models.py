@@ -25,6 +25,8 @@ class HostingAccount(TimestampMixin, Base):
     subscription_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, unique=True, nullable=True)
     plan_code: Mapped[str] = mapped_column(String(64))
     domain: Mapped[str] = mapped_column(String(253), unique=True)
+    # <label>.xosting.net: the main site when the customer has no domain, else its alias
+    free_subdomain: Mapped[str | None] = mapped_column(String(253), unique=True, nullable=True)
     panel_username: Mapped[str] = mapped_column(String(32), unique=True)
     server: Mapped[str] = mapped_column(String(253))
     status: Mapped[AccountStatus] = mapped_column(

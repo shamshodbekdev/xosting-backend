@@ -1,8 +1,11 @@
 import logging
+import secrets
 import uuid
 from typing import Annotated
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +18,16 @@ from ..events import emit
 from ..ispmanager import ISPManagerError
 from ..models import AccountStatus, HostingAccount
 from ..provisioning import generate_password, generate_username, provision_account
-from ..schemas import AccountCreate, AccountCreated, AccountOut, Page, PasswordReset
+from ..schemas import (
+    AccountCreate,
+    AccountCreated,
+    AccountOut,
+    Availability,
+    Page,
+    PanelLogin,
+    PasswordReset,
+)
+from ..subdomains import AddressError, addresses_for, is_free_address, is_taken, suggest
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +76,52 @@ async def list_accounts(
     )
 
 
+@router.get("/availability", response_model=Availability)
+async def availability(
+    domain: Annotated[str, Query(min_length=1, max_length=253)],
+    request: Request,
+    session: Session,
+    _principal: CurrentPrincipal,
+) -> Availability:
+    """Can hosting be ordered for ``domain``, and which free address comes with it.
+
+    ``domain`` is the customer's own domain (``example.uz``), a free address
+    (``mysite.xosting.net``) or just the free address's name (``mysite``).
+    """
+    zone = request.app.state.settings.free_subdomain_zone
+    raw = domain.strip().lower()
+    if "." not in raw:
+        raw = f"{raw}.{zone}"
+    try:
+        name = AccountCreate.model_validate(
+            {"user_id": uuid.UUID(int=0), "plan_code": "x", "domain": raw}
+        ).domain
+    except ValidationError:
+        free = is_free_address(raw, zone)
+        return Availability(domain=raw, available=False, reason="invalid", is_free_address=free)
+    free_address = is_free_address(name, zone)
+    try:
+        name, free = await addresses_for(session, name, zone, replace_taken=False)
+    except AddressError as exc:
+        alternative = None
+        if exc.reason == "taken":
+            alternative = await suggest(session, name.split(".")[0], zone)
+        return Availability(
+            domain=name,
+            available=False,
+            reason=exc.reason,
+            free_subdomain=alternative,
+            is_free_address=free_address,
+        )
+    if not free_address and await is_taken(session, name):
+        return Availability(
+            domain=name, available=False, reason="taken", free_subdomain=free, is_free_address=False
+        )
+    return Availability(
+        domain=name, available=True, free_subdomain=free, is_free_address=free_address
+    )
+
+
 @router.post("", response_model=AccountCreated, status_code=status.HTTP_202_ACCEPTED)
 async def create_account(
     payload: AccountCreate,
@@ -81,12 +139,23 @@ async def create_account(
     if payload.plan_code not in settings.hosting_plan_presets:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown hosting plan.")
 
+    try:
+        domain, free = await addresses_for(
+            session, payload.domain, settings.free_subdomain_zone, replace_taken=False
+        )
+    except AddressError as exc:
+        if exc.reason == "taken":
+            raise HTTPException(status.HTTP_409_CONFLICT, "This address is taken.") from exc
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"This address cannot be used ({exc.reason})."
+        ) from exc
     account = HostingAccount(
         user_id=payload.user_id,
         subscription_id=payload.subscription_id,
         plan_code=payload.plan_code,
-        domain=payload.domain,
-        panel_username=generate_username(payload.domain),
+        domain=domain,
+        free_subdomain=free,
+        panel_username=generate_username(domain),
         server=settings.hosting_server_name,
     )
     session.add(account)
@@ -134,6 +203,35 @@ async def reset_password(
         payload={"account_id": str(account.id), "domain": account.domain},
     )
     return PasswordReset(password=password, panel_url=client.panel_url)
+
+
+@router.post("/{account_id}/login", response_model=PanelLogin)
+async def panel_login(
+    account_id: uuid.UUID, request: Request, session: Session, principal: CurrentPrincipal
+) -> PanelLogin:
+    """A link that opens the control panel signed in as the account (one click, no password).
+
+    The key is random, single-use and never stored here; the panel forgets it after use.
+    """
+    account = await _get_account(session, account_id, principal)
+    if account.status != AccountStatus.ACTIVE:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"The account is {account.status}.")
+    key = secrets.token_hex(32)
+    try:
+        await request.app.state.ispmanager.new_session_key(account.panel_username, key)
+    except ISPManagerError as exc:
+        logger.warning(
+            "panel login key failed", extra={"account_id": str(account.id), "error": str(exc)}
+        )
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Control panel is unavailable.") from exc
+    logger.info(
+        "panel login issued",
+        extra={"account_id": str(account.id), "by_staff": principal.is_staff},
+    )
+    settings = request.app.state.settings
+    base = (settings.panel_public_url or settings.ispmanager_url).rstrip("/")
+    query = urlencode({"func": "auth", "username": account.panel_username, "key": key})
+    return PanelLogin(url=f"{base}/ispmgr?{query}")
 
 
 async def _transition(

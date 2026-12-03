@@ -33,6 +33,7 @@ from .ispmanager import ISPManagerError
 from .models import AccountStatus, HostingAccount
 from .provisioning import generate_password, generate_username, provision_account
 from .schemas import AccountCreate
+from .subdomains import AddressError, addresses_for, is_free_address
 
 logger = logging.getLogger(__name__)
 
@@ -176,20 +177,42 @@ class BillingEventConsumer:
                 select(HostingAccount).where(HostingAccount.subscription_id == subscription_id)
             )
             if account is None:
+                zone = settings.free_subdomain_zone
                 holder = await session.scalar(
                     select(HostingAccount).where(HostingAccount.domain == data.domain)
                 )
-                if holder is not None and holder.status != AccountStatus.TERMINATED:
+                live = holder is not None and holder.status != AccountStatus.TERMINATED
+                if live and not is_free_address(data.domain, zone):
                     await self._failed_order(event, payload, "domain already hosted")
                     raise PermanentError(f"{data.domain} already has hosting account {holder.id}")
-                if holder is not None:  # free the name; the terminated record stays
-                    holder.domain = f"{holder.id}.terminated"
+                try:  # a taken free address is replaced by the nearest available one
+                    domain, free = await addresses_for(
+                        session, data.domain, zone, replace_taken=True
+                    )
+                except AddressError as exc:
+                    await self._failed_order(event, payload, f"address not allowed: {exc.reason}")
+                    raise PermanentError(f"{data.domain}: {exc.reason}") from exc
+                stale = await session.scalar(
+                    select(HostingAccount).where(
+                        HostingAccount.domain == domain,
+                        HostingAccount.status == AccountStatus.TERMINATED,
+                    )
+                )
+                if stale is not None:  # free the name; the terminated record stays
+                    stale.domain = f"{stale.id}.terminated"
+                    await session.flush()
+                if domain != data.domain:
+                    logger.warning(
+                        "free address was taken, ordered the nearest one",
+                        extra={"ordered": data.domain, "given": domain},
+                    )
                 account = HostingAccount(
                     user_id=data.user_id,
                     subscription_id=subscription_id,
                     plan_code=data.plan_code,
-                    domain=data.domain,
-                    panel_username=generate_username(data.domain),
+                    domain=domain,
+                    free_subdomain=free,
+                    panel_username=generate_username(domain),
                     server=settings.hosting_server_name,
                 )
                 session.add(account)

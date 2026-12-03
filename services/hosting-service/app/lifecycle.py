@@ -81,6 +81,8 @@ async def transition(
 
     account.status = target
     account.suspended_at = utcnow() if target == AccountStatus.SUSPENDED else None
+    if target == AccountStatus.TERMINATED:
+        account.free_subdomain = None  # the panel site is gone: the name can be ordered again
     await session.commit()
     await emit(
         state,

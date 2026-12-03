@@ -30,7 +30,9 @@ class FakeISPManager:
         self.limits_error: dict | None = None
 
     def handler(self, request: httpx.Request) -> httpx.Response:
-        params = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        params = {
+            k: v[0] for k, v in parse_qs(request.content.decode(), keep_blank_values=True).items()
+        }
         self.calls.append(params)
         if self.fail_with:
             return httpx.Response(200, json={"doc": {"error": self.fail_with}})
@@ -43,6 +45,10 @@ class FakeISPManager:
             self.users[params["elid"]]["active"] = False
         elif func == "user.resume":
             self.users[params["elid"]]["active"] = True
+        elif func == "session.newkey":
+            if params["username"] not in self.users:
+                return httpx.Response(200, json={"doc": {"error": {"$type": "missed"}}})
+            self.users[params["username"]]["key"] = params["key"]
         elif func == "user.delete":
             self.users.pop(params["elid"], None)
         elif func == "xosting.apply_limits":

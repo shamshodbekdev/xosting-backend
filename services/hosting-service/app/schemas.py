@@ -33,6 +33,7 @@ class AccountOut(BaseModel):
     subscription_id: uuid.UUID | None
     plan_code: str
     domain: str
+    free_subdomain: str | None
     panel_username: str
     server: str
     status: AccountStatus
@@ -48,6 +49,24 @@ class AccountCreated(BaseModel):
         description="Control-panel password. Returned exactly once and never stored."
     )
     panel_url: str
+
+
+class Availability(BaseModel):
+    domain: str
+    available: bool
+    reason: str | None = Field(
+        None, description="too_short | invalid | reserved | taken (None when available)"
+    )
+    free_subdomain: str | None = Field(
+        None,
+        description="The free address the account would get (for a taken free address: "
+        "the nearest one that is still available).",
+    )
+    is_free_address: bool
+
+
+class PanelLogin(BaseModel):
+    url: str = Field(description="Opens the control panel already signed in. Works once.")
 
 
 class PasswordReset(BaseModel):

@@ -286,9 +286,20 @@ exposed. No OCSP stapling: Let's Encrypt certificates no longer carry an OCSP UR
   gets a zone with NS ns1/ns2.xosting.net and the customer's records from domain_db. It
   only touches zones it created (PowerDNS `account = xosting-domain-service`), never
   ISPmanager's zones.
-* The ISPmanager account `xosting` owns a copy of the `xosting.net` zone matching the
-  public records (plus mail records and CAA `letsencrypt.org`). It becomes authoritative
-  only if the domain is delegated to ns1/ns2.xosting.net.
+* ISPmanager holds **no `xosting.net` zone** (removed 2026-12-03): while it existed,
+  ISPmanager refused every customer site under `xosting.net` ("insufficient permissions
+  to access the website"), and free addresses need those sites. Its records, including
+  the DKIM key, SPF, DMARC, MX and CAA that Spaceship still lacks, are kept in
+  [`deploy/dns/xosting.net.zone`](dns/xosting.net.zone). Do not add the zone back in
+  ISPmanager; if `xosting.net` is ever delegated to ns1/ns2.xosting.net, serve it from
+  PowerDNS directly (like pdns-sync's zones), not as an ISPmanager domain.
+* **Free addresses** (`<name>.xosting.net`, one per hosting account, hosting-service
+  `app/subdomains.py`) need one record at Spaceship: `*.xosting.net A 82.23.250.213`
+  (explicit records such as `my`, `api`, `isp` keep precedence over the wildcard).
+  ISPmanager creates a zone `<name>.xosting.net` per site in its local PowerDNS; it is
+  never delegated and does no harm. Customer sites live under the dashboard's domain, so
+  names that could pass for the platform (`admin`, `login`, `pay`, anything containing
+  `xosting`...) are reserved there.
 * ISPmanager DNS defaults (for new customer zones): NS `ns1.xosting.net. ns2.xosting.net.`,
   SOA contact `hostmaster@xosting.net`, one MX `mail`.
 
@@ -340,7 +351,7 @@ The same figures live in four places, and must stay equal:
 | Where | File | What it drives |
 |---|---|---|
 | Billing catalogue | `services/billing-service/apps/billing/management/commands/seed_plans.py` (applied by `xostingctl migrate`) | prices, what is sold, the plans API the dashboard reads |
-| Panel | [`deploy/ispmanager/plans.tsv`](ispmanager/plans.tsv), applied by `presets.sh` | ISPmanager presets: sites/DNS/mail domains, mailboxes, DBs, disk (`limit_quota`), LVE |
+| Panel | [`deploy/ispmanager/plans.tsv`](ispmanager/plans.tsv), applied by `presets.sh` | ISPmanager presets: sites/DNS/mail domains (DNS = sites + 1, for the free address alias), mailboxes, DBs, disk (`limit_quota`), LVE |
 | Landing page | `xosting-v2/messages/*.json` (`Pricing.plans.*.features`) | xosting.net pricing cards |
 | Dashboard fallback | `my-xosting/src/lib/dashboard/plans.ts` | used only if the plans API is down |
 
@@ -753,11 +764,6 @@ Remove it afterwards: delete its rows (by `user_id`) from billing_db `billing_wa
   Governor holds its queries in the account's LVE (`lvectl delete <uid>` waits). Run
   `mgrctl -m ispmgr xosting.release_mysql elid=<account>` first, as the platform's
   terminate does.
-* Hosting orders for subdomains of `xosting.net` (e.g. `test.xosting.net`) fail with
-  "insufficient permissions to access the website": the ISPmanager account `xosting` owns
-  the `xosting.net` domain, and ISPmanager does not let another account create a
-  subdomain of it. Customer domains are not affected. For a platform test account use
-  another domain.
 * Terminating a hosting account deletes the ISPmanager user and its site, but ISPmanager
   leaves the site's DNS zone behind. Remove it in the panel (DNS management) or with
   `mgrctl -m ispmgr domain.delete elid=<domain>`.
