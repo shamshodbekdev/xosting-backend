@@ -37,8 +37,13 @@ if [[ -n ${OFFSITE_LOCAL_DIR:-} ]]; then
   export RCLONE_CONFIG_OFFSITE_TYPE=local
   BASE="offsite:$OFFSITE_LOCAL_DIR"
 else
-  [[ -n ${S3_BUCKET:-} && -n ${S3_ACCESS_KEY_ID:-} && -n ${S3_SECRET_ACCESS_KEY:-} ]] ||
-    die "S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are empty in $ENV_FILE"
+  if [[ -z ${S3_BUCKET:-} || -z ${S3_ACCESS_KEY_ID:-} || -z ${S3_SECRET_ACCESS_KEY:-} ]]; then
+    # not set up yet: the nightly timer skips quietly (the alert bot reports it as a
+    # warning); list / restore cannot work without a bucket
+    [[ ${1:-upload} == upload ]] || die "S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are empty in $ENV_FILE"
+    log "S3 is not configured in $ENV_FILE yet, nothing copied"
+    exit 0
+  fi
   export RCLONE_CONFIG_OFFSITE_TYPE=s3
   export RCLONE_CONFIG_OFFSITE_PROVIDER=${S3_PROVIDER:-Other}
   export RCLONE_CONFIG_OFFSITE_ENDPOINT=${S3_ENDPOINT:-}
