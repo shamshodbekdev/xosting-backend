@@ -347,13 +347,16 @@ def check_containers(ctx: Context) -> list[Finding]:
 
 
 def http_probe(url: str, timeout: float = 15) -> str | None:
-    """None if the site answers (any status below 500), else the problem."""
+    """None if the site answers (any status below 500), else the problem.
+
+    423 Locked counts as down: ISPmanager answers it when the panel is stuck locked
+    (seen 2026-12-03 after a stale /usr/local/mgr5/tmp/ispmgr.lock), and nobody can log in."""
     request = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
         with urllib.request.urlopen(request, timeout=timeout, context=ssl.create_default_context()):
             return None
     except urllib.error.HTTPError as exc:
-        return None if exc.code < 500 else f"HTTP {exc.code}"
+        return None if exc.code < 500 and exc.code != 423 else f"HTTP {exc.code}"
     except urllib.error.URLError as exc:
         return str(getattr(exc, "reason", exc))[:200]
     except Exception as exc:  # timeouts, resets

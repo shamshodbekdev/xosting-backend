@@ -375,3 +375,34 @@ class CheckFunctionsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HttpProbeTest(unittest.TestCase):
+    def _serve(self, code):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(code)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}/"
+
+    def test_status_below_500_is_up(self):
+        from xosting_alert.checks import http_probe
+        self.assertIsNone(http_probe(self._serve(404)))
+
+    def test_locked_panel_is_down(self):
+        from xosting_alert.checks import http_probe
+        self.assertEqual(http_probe(self._serve(423)), "HTTP 423")
+
+    def test_server_error_is_down(self):
+        from xosting_alert.checks import http_probe
+        self.assertEqual(http_probe(self._serve(502)), "HTTP 502")
