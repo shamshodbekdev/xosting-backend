@@ -2,8 +2,8 @@
 # inode limits (inode-limits.sh). Billing prices/features must match: deploy/README.md → Hosting plans.
 # "-" = unlimited. cpu: % of one core. ram MB. io KB/s. disk GB (ISPmanager limit_quota). inodes: files.
 # preset   sites mail dbs ftp cron cpu ram  io    nproc ep  backup disk inodes
-start      1     1    1   1   2    10  256  1024  50    10  off    5    100000
-business   5     10   5   5   10   25  512  2048  100   20  on     15   250000
-premium    20    50   20  20  30   50  1024 4096  150   30  on     40   500000
-ultimate   -     -    -   -   -    75  2048 8192  200   50  on     100  1000000
+start      1     1    1   1   2    50   512  1024  50    10  off    5    100000
+business   5     10   5   5   10   100 1024  2048  100   20  on     15   250000
+premium    20    50   20  20  30   150 2048 4096  150   30  on     40   500000
+ultimate   -     -    -   -   -    200 3072 8192  200   50  on     100  1000000
 express    -     -    -   -   -    400 4096 32768 400   100 on     -    -

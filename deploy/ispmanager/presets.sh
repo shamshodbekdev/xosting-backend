@@ -32,4 +32,11 @@ while read -r name sites mails dbs ftp cron cpu pmem io nproc ep backup disk _in
     limit_python=on limit_python_version=3.12 \
     backup="$backup" comment="xosting.net plan: $name" >/dev/null
   echo "preset $name: ok"
+  # ISPmanager applies a preset only when a user is created: bring existing users of this
+  # plan to the new LVE limits as well
+  for user in $($M -m ispmgr user | sed -n "s/.* name=\([^ ]*\) .*preset=$name\b.*/\1/p; s/^name=\([^ ]*\) .*preset=$name\b.*/\1/p" | sort -u); do
+    $M -m ispmgr user.edit sok=ok elid="$user" limit_cl_cpu="$cpu" limit_cl_pmem="$pmem" \
+      limit_cl_io="$io" limit_cl_nproc="$nproc" limit_cl_maxentryprocs="$ep" >/dev/null
+    echo "  user $user: limits updated"
+  done
 done < "$PLANS"

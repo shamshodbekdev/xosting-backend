@@ -341,10 +341,10 @@ refuses it (400). `HOSTING_PLAN_PRESETS` in `.env` maps the four billing codes t
 
 | Plan | Price UZS/mo (yearly, per mo) | Disk | CPU | RAM | Sites | DBs | Mailboxes | Files (inodes) | Backup |
 |---|---|---|---|---|---|---|---|---|---|
-| Start | 12 000 (9 600) | 5 GB | 10 % | 256 MB | 1 | 1 | 1 | 100 000 | no |
-| Business | 29 000 (23 200) | 15 GB | 25 % | 512 MB | 5 | 5 | 10 | 250 000 | yes |
-| Premium | 59 000 (47 200) | 40 GB | 50 % | 1 GB | 20 | 20 | 50 | 500 000 | yes |
-| Ultimate | 99 000 (79 200) | 100 GB | 75 % | 2 GB | unlimited | unlimited | unlimited | 1 000 000 | yes |
+| Start | 12 000 (9 600) | 5 GB | 50 % | 512 MB | 1 | 1 | 1 | 100 000 | no |
+| Business | 29 000 (23 200) | 15 GB | 100 % | 1 GB | 5 | 5 | 10 | 250 000 | yes |
+| Premium | 59 000 (47 200) | 40 GB | 150 % | 2 GB | 20 | 20 | 50 | 500 000 | yes |
+| Ultimate | 99 000 (79 200) | 100 GB | 200 % | 3 GB | unlimited | unlimited | unlimited | 1 000 000 | yes |
 
 The same figures live in four places, and must stay equal:
 
