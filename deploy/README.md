@@ -676,6 +676,23 @@ a browser without the Clipboard API like Telegram's in-app one; Bot API mocked):
 `color-mix()` so buttons stay visible on browsers older than Chrome 111 / Safari 16.2; copying
 falls back to `execCommand` where the Clipboard API is missing.
 
+## Free hosting trial (one customer)
+
+```bash
+docker exec xosting-billing-service-1 python manage.py grant_trial XN-41BA80 \
+    --user-id <full user uuid> --plan hosting-start --hours 24
+```
+
+* The client code is the one the dashboard shows. The user id must match it (look it up in
+  `auth_db.accounts_user`).
+* The hosting is provisioned at once on the next `xsN.xosting.net` address, with no invoice.
+  The customer gets an e-mail with the end time.
+* `billing.end_trials` runs every minute. When the trial ends it suspends the account and
+  issues one invoice for a full period, and the customer gets a "pay or choose another plan"
+  message. Paying restores the same account (files kept) for a period counted from the
+  payment.
+* One trial per customer; 1 hour to 30 days.
+
 ## docs.xosting.net (customer guides)
 
 Public guides in Uzbek, readable without signing in: getting started, payments, domains and
