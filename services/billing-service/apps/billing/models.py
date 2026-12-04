@@ -14,14 +14,62 @@ class TimestampedModel(models.Model):
         abstract = True
 
 
-def domain_price(name: str) -> Decimal:
-    """Yearly price of ``name`` from ``DOMAIN_TLD_PRICES``; ValueError when not sold."""
+DOMAIN_PRICES_KEY = "xosting:domain-prices"  # published by domain-service (app.pricing)
+DOMAIN_PLAN_OPS = {"domain-transfer": "transfer", "domain-renewal": "renew"}
+
+
+def _published_domain_prices() -> dict | None:
+    """The price list domain-service publishes after every change, or None."""
+    import json
+
+    from apps.core import events
+
+    try:
+        raw = events.get_redis().get(DOMAIN_PRICES_KEY)
+    except Exception:  # noqa: BLE001 - Redis down: fall back to the static list
+        return None
+    if not raw:
+        return None
+    try:
+        tlds = json.loads(raw).get("tlds")
+    except ValueError:
+        return None
+    return tlds or None
+
+
+def domain_price(name: str, op: str = "register") -> Decimal:
+    """Yearly price of ``name`` for ``op`` (register | renew | transfer), in UZS.
+
+    Uses the list domain-service publishes (registrar cost x rate x markup, or the price
+    staff typed); before the first sync, ``DOMAIN_TLD_PRICES``. ValueError when ``name``
+    cannot be sold.
+    """
     from django.conf import settings
 
-    tld = name.strip().lower().rstrip(".").rsplit(".", 1)[-1]
-    if "." not in name.strip(".") or tld not in settings.DOMAIN_TLD_PRICES:
-        raise ValueError(f".{tld} domains are not sold.")
-    return settings.DOMAIN_TLD_PRICES[tld]
+    name = name.strip().lower().rstrip(".")
+    published = _published_domain_prices()
+    zones = (
+        published
+        if published is not None
+        else {
+            tld: {"register": str(p), "renew": str(p), "transfer": str(p)}
+            for tld, p in settings.DOMAIN_TLD_PRICES.items()
+        }
+    )
+    labels = name.split(".")
+    zone = next(
+        (".".join(labels[i:]) for i in range(1, len(labels)) if ".".join(labels[i:]) in zones),
+        None,
+    )
+    if zone is None:
+        raise ValueError(f".{labels[-1]} domains are not sold.")
+    if "." in name[: -len(zone) - 1]:
+        raise ValueError("Only a second-level name can be registered (example.com).")
+    entry = zones[zone]
+    value = entry.get(op) or (entry.get("register") if op == "renew" else None)
+    if not value:
+        raise ValueError(f".{zone} domains cannot be transferred.")
+    return Decimal(str(value))
 
 
 class ServiceType(models.TextChoices):
@@ -74,10 +122,14 @@ class Plan(TimestampedModel):
             periods.append(12)
         return periods
 
-    def price_for(self, period_months: int, resource_ref: str = "") -> Decimal:
-        """Price of one billing period. A domain is priced by its TLD (yearly)."""
+    def price_for(
+        self, period_months: int, resource_ref: str = "", op: str | None = None
+    ) -> Decimal:
+        """Price of one billing period. A domain is priced by its zone (yearly): ``op`` is
+        register, renew or transfer (by default what this plan does)."""
         if self.service_type == ServiceType.DOMAIN and resource_ref:
-            return (domain_price(resource_ref) * period_months / 12).quantize(Decimal("0.01"))
+            op = op or DOMAIN_PLAN_OPS.get(self.code, "register")
+            return (domain_price(resource_ref, op) * period_months / 12).quantize(Decimal("0.01"))
         return self._plan_price(period_months)
 
     def _plan_price(self, period_months: int) -> Decimal:

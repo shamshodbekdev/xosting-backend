@@ -60,3 +60,72 @@ def test_hosting_price_is_unchanged_by_a_domain_resource(customer_client, plan):
     )
 
     assert response.json()["invoice"]["total"] == "29000.00"
+
+
+PUBLISHED = {
+    "updated_at": "2026-12-04T12:00:00+00:00",
+    "currency": "UZS",
+    "tlds": {
+        "com": {"register": "138000", "renew": "152000", "transfer": "145000"},
+        "co.uk": {"register": "90000", "renew": "95000", "transfer": None},
+        "uz": {"register": "60000", "renew": "60000", "transfer": "60000"},
+    },
+}
+
+
+@pytest.fixture
+def published(fake_redis):
+    import json
+
+    from apps.billing.models import DOMAIN_PRICES_KEY
+
+    fake_redis.set(DOMAIN_PRICES_KEY, json.dumps(PUBLISHED))
+    return PUBLISHED
+
+
+def test_published_prices_win_and_depend_on_the_operation(published):
+    from apps.billing.models import domain_price
+
+    assert domain_price("Shop.COM") == Decimal("138000")
+    assert domain_price("shop.com", "renew") == Decimal("152000")
+    assert domain_price("shop.com", "transfer") == Decimal("145000")
+    assert domain_price("shop.co.uk") == Decimal("90000")  # longest zone wins
+    with pytest.raises(ValueError):
+        domain_price("shop.co.uk", "transfer")
+    with pytest.raises(ValueError):
+        domain_price("shop.io")  # on the static list, not on sale any more
+    with pytest.raises(ValueError):
+        domain_price("my.shop.com")  # subdomains are not domains
+
+
+def test_transfer_and_renewal_plans_use_their_price(published, customer_client, domain_plan):
+    transfer = Plan.objects.create(
+        code="domain-transfer",
+        name="Domain transfer",
+        service_type="domain",
+        price=Decimal("45000"),
+        period_months=12,
+    )
+    assert transfer.price_for(12, "shop.com") == Decimal("145000.00")
+    response = _order(customer_client, "shop.com")
+    assert response.json()["invoice"]["total"] == "138000.00"
+
+    from datetime import timedelta
+
+    from apps.billing import services
+    from apps.billing.models import Subscription
+
+    sub = Subscription.objects.get()
+    invoice = Invoice.objects.get()
+    services.record_payment(
+        str(invoice.id), amount=invoice.total, provider="manual", idempotency_key="d1"
+    )
+    sub.refresh_from_db()
+    services.generate_renewal_invoices(sub.current_period_end - timedelta(days=1))
+    renewal = Invoice.objects.get(kind=Invoice.Kind.RENEWAL)
+    assert renewal.total == Decimal("152000.00")
+
+
+def test_subdomain_of_our_zone_is_refused(published, customer_client, domain_plan):
+    response = _order(customer_client, "tessstt.xosting.net")
+    assert response.status_code in (400, 409)

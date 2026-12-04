@@ -110,9 +110,32 @@ var specs = map[string]Spec{
 		Telegram: "🚀 Hosting for {{p . \"domain\"}} is ready. Panel: {{p . \"panel_url\"}} (user {{p . \"panel_username\"}}).",
 	},
 	"domain.registered": {
-		Subject:  "{{p . \"domain\"}} is registered",
-		Email:    "Hi {{name .}},\n\n{{p . \"domain\"}} is now registered to you and valid until {{date (p . \"expires_at\")}}." + signature,
-		Telegram: "🌐 {{p . \"domain\"}} is registered (valid until {{date (p . \"expires_at\")}}).",
+		Subject: "{{p . \"domain\"}} domeningiz ro'yxatdan o'tdi",
+		Email: "Assalomu alaykum, {{name .}}!\n\n{{p . \"domain\"}} domeni sizning nomingizga ro'yxatdan o'tkazildi va {{datetime (p . \"expires_at\")}} gacha amal qiladi.\n\n" +
+			"Domen xosting.net DNS serverlariga (ns1.xosting.net, ns2.xosting.net) ulangan. Uni hostingdagi saytingizga ulash: https://docs.xosting.net/domenlar/domen-ulash/\n\n" +
+			"Kabinet: https://my.xosting.net/domains" + signature,
+		Telegram: "🌐 {{p . \"domain\"}} ro'yxatdan o'tdi ({{datetime (p . \"expires_at\")}} gacha).",
+	},
+	"domain.transferred": {
+		Subject: "{{p . \"domain\"}} xosting.net'ga ko'chirildi",
+		Email: "Assalomu alaykum, {{name .}}!\n\n{{p . \"domain\"}} domeni xosting.net'ga muvaffaqiyatli ko'chirildi va {{datetime (p . \"expires_at\")}} gacha amal qiladi.\n\n" +
+			"Kabinet: https://my.xosting.net/domains" + signature,
+		Telegram: "🔁 {{p . \"domain\"}} xosting.net'ga ko'chirildi ({{datetime (p . \"expires_at\")}} gacha).",
+	},
+	"domain.renewed": {
+		Subject:  "{{p . \"domain\"}} muddati uzaytirildi",
+		Email:    "Assalomu alaykum, {{name .}}!\n\n{{p . \"domain\"}} domeningiz muddati uzaytirildi. Yangi tugash sanasi: {{datetime (p . \"expires_at\")}}." + signature,
+		Telegram: "✅ {{p . \"domain\"}} uzaytirildi ({{datetime (p . \"expires_at\")}} gacha).",
+	},
+	"domain.action_required": {
+		Audience: Staff,
+		Telegram: "⚠️ Domen: {{p . \"domain\"}} ({{p . \"op\"}}) — " +
+			"{{if eq (p . \"reason\") \"manual\"}}qo'lda ro'yxatdan o'tkazish kerak (to'langan){{else if eq (p . \"reason\") \"held\"}}to'xtab turibdi: {{p . \"error\"}}{{else}}xato: {{p . \"error\"}}{{end}}" +
+			"\nadmin.xosting.net → Domenlar",
+	},
+	"domain.registration_requested": {
+		Audience: Staff,
+		Telegram: "📝 Domen buyurtmasi ({{p . \"action\"}}): {{p . \"domain\"}}, {{p . \"years\"}} yil, {{p . \"amount\"}} {{p . \"currency\"}} (to'lov kutilmoqda).",
 	},
 	"support.ticket.replied": {
 		Subject:  "New reply on your ticket: {{p . \"subject\"}}",
@@ -126,10 +149,6 @@ var specs = map[string]Spec{
 	"hosting.account.failed": {
 		Audience: Staff,
 		Telegram: "🔥 Provisioning FAILED for {{p . \"domain\"}} (account {{p . \"account_id\"}}). Check hosting-service logs.",
-	},
-	"domain.registration_requested": {
-		Audience: Staff,
-		Telegram: "📝 Domain registration requested: {{p . \"domain\"}} for {{p . \"years\"}} year(s), {{p . \"amount\"}} {{p . \"currency\"}}.",
 	},
 }
 

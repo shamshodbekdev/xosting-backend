@@ -34,7 +34,19 @@ class Settings(BaseSettings):
     pdns_api_url: str = ""
     pdns_api_key: str = ""
     pdns_sync_interval_seconds: float = 30.0
-    # Supported TLDs and yearly registration price (UZS).
+    # Upstream registrar (app.registrar_api). Empty = not connected: orders wait for staff.
+    registrar_api_url: str = ""
+    registrar_api_key: str = ""
+    registrar_api_secret: str = ""
+    registrar_operation_header: str = ""
+    registrar_timeout_seconds: float = 20.0
+    # app.worker
+    worker_jobs_interval_seconds: float = 10.0
+    price_sync_hours: float = 12.0
+    registrar_sync_hours: float = 24.0
+    search_cache_seconds: int = 300
+
+    # Fallback yearly prices (UZS) used only until the first price sync has run.
     tld_prices: dict[str, Decimal] = {
         "uz": Decimal("60000"),
         "com": Decimal("165000"),

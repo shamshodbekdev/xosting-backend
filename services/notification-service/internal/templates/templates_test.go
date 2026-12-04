@@ -95,3 +95,29 @@ func TestTrialTemplates(t *testing.T) {
 		t.Errorf("an unpaid suspension must keep its own text: %+v", unpaid)
 	}
 }
+
+func TestDomainTemplates(t *testing.T) {
+	reg, _ := NewRegistry()
+	out, err := reg.Render("domain.registered", Data{FirstName: "Ali", Payload: map[string]any{
+		"domain": "misol.com", "expires_at": "2027-12-04T10:00:00+00:00",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Subject, "misol.com") || !strings.Contains(out.Email, "04.12.2027") {
+		t.Errorf("registered: %+v", out)
+	}
+	for _, reason := range []string{"manual", "held", "failed"} {
+		staff, err := reg.Render("domain.action_required", Data{Payload: map[string]any{
+			"domain": "misol.uz", "op": "register", "reason": reason, "error": "boom",
+		}})
+		if err != nil || staff.Audience != Staff || !strings.Contains(staff.Telegram, "misol.uz") {
+			t.Errorf("%s: %+v %v", reason, staff, err)
+		}
+	}
+	for _, text := range []string{out.Email, out.Telegram} {
+		if strings.Contains(strings.ToLower(text), "registrar") {
+			t.Errorf("customer text must not mention the upstream registrar: %s", text)
+		}
+	}
+}

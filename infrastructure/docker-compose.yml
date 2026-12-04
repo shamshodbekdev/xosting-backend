@@ -18,6 +18,13 @@ x-python-service: &python-service
     redis: { condition: service_healthy }
   networks: [backend]
 
+# Upstream domain registrar (domain-service and domain-worker). Empty = not connected.
+x-registrar-env: &registrar-env
+  REGISTRAR_API_URL: ${REGISTRAR_API_URL:-}
+  REGISTRAR_API_KEY: ${REGISTRAR_API_KEY:-}
+  REGISTRAR_API_SECRET: ${REGISTRAR_API_SECRET:-}
+  REGISTRAR_OPERATION_HEADER: ${REGISTRAR_OPERATION_HEADER:-}
+
 x-common-env: &common-env
   ENVIRONMENT: ${ENVIRONMENT:-development}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -189,10 +196,22 @@ services:
     build: { context: .., dockerfile: infrastructure/docker/domain-service.Dockerfile, target: runtime }
     image: ${REGISTRY:-ghcr.io/shamshodbekdev}/xosting-domain-service:${TAG:-latest}
     environment:
-      <<: *common-env
+      <<: [*common-env, *registrar-env]
       DATABASE_URL: postgresql+asyncpg://domain_user:${DOMAIN_DB_PASSWORD}@postgres:5432/domain_db
       RDAP_BASE_URL: ${RDAP_BASE_URL:-https://rdap.org}
       TLD_PRICES: ${TLD_PRICES:-}
+
+  # Paid domain orders -> registrar jobs; exchange rate and price sync (app.worker).
+  domain-worker:
+    <<: *python-service
+    image: ${REGISTRY:-ghcr.io/shamshodbekdev}/xosting-domain-service:${TAG:-latest}
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      domain-service: { condition: service_healthy }
+    healthcheck: { disable: true }
+    environment:
+      <<: [*common-env, *registrar-env]
+      DATABASE_URL: postgresql+asyncpg://domain_user:${DOMAIN_DB_PASSWORD}@postgres:5432/domain_db
 
   support-service:
     <<: *python-service

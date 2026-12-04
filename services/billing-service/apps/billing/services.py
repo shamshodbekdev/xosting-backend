@@ -26,7 +26,6 @@ from .models import (
     Plan,
     ServiceType,
     Subscription,
-    domain_price,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,7 +74,13 @@ def _issue_invoice(
     plan = subscription.plan
     months = subscription.period_months
     try:
-        price = plan.price_for(months, subscription.resource_ref)
+        # a renewal invoice charges the zone's renewal price
+        op = (
+            "renew"
+            if kind == Invoice.Kind.RENEWAL and plan.service_type == ServiceType.DOMAIN
+            else None
+        )
+        price = plan.price_for(months, subscription.resource_ref, op)
     except ValueError as exc:
         raise BillingError(str(exc)) from exc
     invoice = Invoice.objects.create(
@@ -123,7 +128,7 @@ def subscribe(
         if not resource_ref:
             raise BillingError("A domain order needs the domain name.")
         try:
-            domain_price(resource_ref)
+            plan.price_for(months, resource_ref)
         except ValueError as exc:
             raise BillingError(str(exc)) from exc
     now = timezone.now()

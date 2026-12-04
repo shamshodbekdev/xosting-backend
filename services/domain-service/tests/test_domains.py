@@ -10,12 +10,13 @@ URL = "/api/v1/domains"
 def test_tld_price_list_is_public(client):
     response = client.get(f"{URL}/tlds")
     assert response.status_code == 200
-    assert {"tld": "uz", "price_per_year": "60000", "currency": "UZS"} in response.json()
+    uz = next(t for t in response.json() if t["tld"] == "uz")
+    assert uz["price_per_year"] == "60000" and uz["currency"] == "UZS"
 
 
 @pytest.mark.parametrize(
     ("name", "expected"),
-    [("Mening-Saytim.UZ", "available"), ("google.com", "taken"), ("timeout.com", "unknown")],
+    [("Mening-Saytim.UZ", "available"), ("google.com", "taken"), ("timeout.uz", "unknown")],
 )
 def test_availability(client, name, expected):
     response = client.get(f"{URL}/availability", params={"name": name})

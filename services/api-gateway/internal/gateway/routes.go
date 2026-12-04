@@ -54,6 +54,7 @@ var publicRules = []publicRule{
 	{method: http.MethodPost, path: "/api/v1/payments/webhook", prefix: true},
 	{method: http.MethodGet, path: "/api/v1/domains/tlds"},
 	{method: http.MethodGet, path: "/api/v1/domains/availability"},
+	{method: http.MethodGet, path: "/api/v1/domains/search"}, // domain search on the website and dashboard
 	// Anonymous page-view beacon of xosting.net, auth and my (admin panel → Statistika).
 	{method: http.MethodPost, path: "/api/v1/auth/analytics/collect"},
 	// Website chat for visitors: the session secret travels in X-Chat-Token.

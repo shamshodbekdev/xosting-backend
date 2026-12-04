@@ -12,7 +12,8 @@ from xosting_shared.logger import configure_logging
 from .config import Settings, get_settings
 from .db import Base, create_engine, create_sessionmaker
 from .rdap import RDAPClient
-from .routers import domains
+from .registrar_api import RegistrarAPI
+from .routers import admin, domains
 
 
 async def _check_database(request: Request) -> None:
@@ -29,6 +30,7 @@ def create_app(
     *,
     redis_client: aioredis.Redis | None = None,
     rdap: RDAPClient | None = None,
+    registrar_api: RegistrarAPI | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.service_name, settings.log_level)
@@ -45,9 +47,17 @@ def create_app(
         app.state.rdap = rdap or RDAPClient(
             settings.rdap_base_url, timeout=settings.rdap_timeout_seconds
         )
+        app.state.registrar = registrar_api or RegistrarAPI(
+            settings.registrar_api_url,
+            settings.registrar_api_key,
+            settings.registrar_api_secret,
+            operation_header=settings.registrar_operation_header,
+            timeout=settings.registrar_timeout_seconds,
+        )
         try:
             yield
         finally:
+            await app.state.registrar.aclose()
             await app.state.rdap.aclose()
             await app.state.redis.aclose()
             await engine.dispose()
@@ -65,5 +75,6 @@ def create_app(
     install_observability(app, settings.service_name)
     install_error_handlers(app)
     app.include_router(health_router({"database": _check_database, "redis": _check_redis}))
+    app.include_router(admin.router)  # before /{domain_id}
     app.include_router(domains.router)
     return app
