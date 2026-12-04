@@ -676,6 +676,32 @@ a browser without the Clipboard API like Telegram's in-app one; Bot API mocked):
 `color-mix()` so buttons stay visible on browsers older than Chrome 111 / Safari 16.2; copying
 falls back to `execCommand` where the Clipboard API is missing.
 
+## docs.xosting.net (customer guides)
+
+Public guides in Uzbek, readable without signing in: getting started, payments, domains and
+SSL, sites and PHP, Python 3.10-3.14 (terminal, venv/pip, Flask, Django, FastAPI, Telegram
+bots), Node.js, databases, mail, terminal/SSH/cron, security and backups, help. Source and
+tests live in their own repository: github.com/shamshodbekdev/docs-xosting.net
+(`/var/www/docs-xosting.net` on this host). `doc.xosting.net` redirects here.
+
+```bash
+deploy/xostingctl docs-site   # build (node:22-alpine) + publish to /var/www/docs-xosting
+deploy/xostingctl nginx       # installs conf.d/xosting-docs.conf.inc (placeholder until the cert exists)
+```
+
+* nginx: `deploy/nginx/xosting-docs.conf.inc`, static files only, GET/HEAD, strict CSP with
+  Trusted Types, slashless URLs 301 to the slash form, `404.html`.
+* TLS: certbot webroot, one ECDSA certificate for `docs.xosting.net` and `doc.xosting.net`;
+  port 80 of both is in the shared ACME + redirect server.
+* Plan and domain prices in the guides come from the billing API at build time: rebuild after
+  changing prices.
+* Alert bot: `https://docs.xosting.net/` and `docs.xosting.net:443` are monitored.
+* Python facts the guides rely on (checked 2026-12-04 with a throwaway hosting account): every
+  plan has `limit_python=on` (default 3.12) and shell access; `/opt/ispmanager/python3.1{0..4}`
+  are visible inside CageFS with pip; a Python site gets `.venv`, PM2 (`pm2-<user>.service`,
+  restarts on crash and boot) and `SOCKET` or `PORT`/`INSTANCE_HOST`; no C compiler, so
+  packages must have wheels; SSH is key-only.
+
 ## @xosting_webhook_bot (Telegram version of bot.xosting.net)
 
 `services/webhook-bot` (aiogram 3.34, webhook mode). Compose overlay

@@ -31,6 +31,7 @@ Usage: deploy/xostingctl <command>
   backup             run a backup now (same as the nightly timer)
   nginx              install deploy/nginx into /etc/nginx and reload
   bot-site           publish deploy/bot-site/public to /var/www/bot-xosting (bot.xosting.net)
+  docs-site          build and publish docs.xosting.net from DOCS_SRC (default /var/www/docs-xosting.net)
   webhook-bot-db     create the webhook bot's database and role (idempotent)
   compose ...        any docker compose command with the production files
 USAGE
@@ -80,7 +81,15 @@ case "${1:-}" in
     else
       echo "# bot.xosting.net: no certificate yet (see deploy/README.md)" > /etc/nginx/conf.d/xosting-bot.conf.inc
     fi
+    if [ -s /etc/letsencrypt/live/docs.xosting.net/fullchain.pem ]; then
+      install_nginx_conf deploy/nginx/xosting-docs.conf.inc /etc/nginx/conf.d/xosting-docs.conf.inc
+    else
+      echo "# docs.xosting.net: no certificate yet (see deploy/README.md)" > /etc/nginx/conf.d/xosting-docs.conf.inc
+    fi
     nginx -t && systemctl reload nginx ;;
+  docs-site)
+    # Guides live in their own repository (github.com/shamshodbekdev/docs-xosting.net).
+    "${DOCS_SRC:-/var/www/docs-xosting.net}/deploy.sh" ;;
   bot-site)
     # Static files only, owned by root and read-only for nginx (user apache).
     install -d -m 755 /var/www/bot-xosting

@@ -309,8 +309,12 @@ const digits = (s) => Number(String(s).replace(/[^\d]/g, ''));
     await m.waitForTimeout(500);
     const opened = (await toggle.getAttribute('aria-expanded')) === 'true';
     await m.locator('a[href$="#pricing"]:visible').first().click();
-    await m.waitForTimeout(1500);
-    const top = await m.evaluate(() => document.getElementById('pricing').getBoundingClientRect().top);
+    // smooth scrolling: give it up to 5 s to arrive
+    let top = 9999;
+    for (let i = 0; i < 25 && Math.abs(top) >= 140; i++) {
+      await m.waitForTimeout(200);
+      top = await m.evaluate(() => document.getElementById('pricing').getBoundingClientRect().top);
+    }
     const closed = (await toggle.getAttribute('aria-expanded')) === 'false';
     await toggle.click();
     await m.waitForTimeout(400);
