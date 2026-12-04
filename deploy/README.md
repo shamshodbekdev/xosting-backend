@@ -107,6 +107,7 @@ All commands run from `/var/www/xosting-backend` as root.
 | CHECKOUT.UZ shop API key | see [Payments](#payments-checkoutuz-and-humo) | Enabled, but CHECKOUT.UZ rejects the key (401) |
 | @HUMOcardbot linked to the HUMO card | see [Payments](#payments-checkoutuz-and-humo) | Not linked: HUMO Auto Pay is off, HUMO top-ups need a receipt |
 | Off-host backups | see [Backups](#backups) | Same disk only |
+| Domain registrar API key and company contact | see [Domains](#domains-automatic-registration-and-prices) | Not connected: domains sell at starting prices, paid orders wait for staff |
 
 After editing `.env`: `deploy/xostingctl up`.
 
@@ -189,12 +190,29 @@ single-use link to `PASSWORD_RESET_URL` (default `https://auth.xosting.net/reset
 The email goes through the SMTP account in `.env`, so mail DNS (SPF/DKIM) must be right for
 it to reach inboxes.
 
-## Domain prices
+## Domains: automatic registration and prices
 
-One table, `TLD_PRICES` in `.env` (see `.env.example`), feeds domain-service (search
-results, `/api/v1/domains/tlds`) and billing-service (domain invoices); the landing page and
-the dashboard read the prices from the API, so a change needs only
-`deploy/xostingctl compose up -d domain-service billing-service billing-worker`.
+Customers buy, transfer in and renew domains in my.xosting.net; staff runs it in
+admin.xosting.net > **Domenlar**. The upstream registrar is reached only from
+domain-service and `domain-worker`, and its name never appears to customers.
+
+* **Connect:** set `REGISTRAR_API_URL`, `REGISTRAR_API_KEY`, `REGISTRAR_API_SECRET` and
+  `REGISTRAR_OPERATION_HEADER` in `.env`, then
+  `deploy/xostingctl compose up -d domain-service domain-worker`. In admin > Domenlar >
+  Sozlamalar press *Ulanishni tekshirish*, fill in the company contact, then
+  *Narxlar va kursni yangilash*.
+* **Prices:** registrar cost (USD, one year) x dollar rate (Central Bank, refreshed every
+  12 h, or typed by staff) x (1 + markup, 15 % by default), rounded up to 1 000 so'm. A price
+  typed for a zone wins. The list is published to Redis (`xosting:domain-prices`) for
+  billing-service, so invoices always match the page.
+* **Before the registrar is connected** the zones of `TLD_PRICES` stay on sale at those
+  starting prices; paid orders wait as "To'xtab turibdi" in admin until it is connected.
+  `.uz` is sold by hand: after payment staff registers it at the local registry and presses
+  *Bajarildi*.
+* **Jobs:** paid invoice -> job queued -> sent to the registrar -> polled -> nameservers set to
+  ns1/ns2.xosting.net -> customer notified. Failures are retried (up to 8 times, backing off)
+  and then shown to staff with a Telegram/email alert (`domain.action_required`).
+* Registrar auto-renew is always off: renewals are invoiced by xosting.net.
 
 ## nginx (inside ISPmanager's nginx)
 
