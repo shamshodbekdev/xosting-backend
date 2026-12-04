@@ -219,6 +219,7 @@ const rec = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: St
     ['plans', '/dashboard/plans', /tariflar/i],
     ['orders', '/dashboard/orders', /Buyurtmalar/],
     ['hosting', '/dashboard/hosting', /Hostinglar/],
+    ['domains', '/dashboard/domains', /Domenlar/],
     ['invoices', '/dashboard/invoices', /Hisob-fakturalar/],
     ['payments', '/dashboard/payments', /To'lovlarni tasdiqlash/i],
     ['chat', '/dashboard/chat', /Live chat/i],
@@ -245,6 +246,39 @@ const rec = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: St
     await p.getByText('CHECKOUT.UZ').first().waitFor({ timeout: 15000 });
     await p.getByText(/HUMO kartaga o'tkazma/).first().waitFor({ timeout: 15000 });
     if (await p.getByRole('button', { name: /Saqlash/ }).count()) throw new Error('a save button is still there');
+  });
+
+  // ---- domains: a price typed by staff reaches customers, clearing it restores the formula
+  await step('domains: manual price is published and reverted', async () => {
+    const publicPrice = async (tld) => {
+      const r = await fetch(E.API + '/api/v1/domains/tlds');
+      return ((await r.json()).find((z) => z.tld === tld) || {}).register;
+    };
+    const before = await publicPrice('io');
+    await p.goto(E.ADMIN + '/dashboard/domains', { waitUntil: 'networkidle' });
+    await p.getByRole('tab', { name: /Narxlar/ }).click();
+    const ioRow = () => p.locator('tr, [role=row], li').filter({ hasText: '.io' }).first();
+    await ioRow().waitFor({ timeout: 15000 });
+    const edit = async (value) => {
+      await ioRow().getByRole('button', { name: 'Tahrirlash' }).click();
+      await dialog().getByLabel(/Ro'yxatdan o'tkazish, so'm/).fill(value);
+      await dialog().getByRole('button', { name: 'Saqlash' }).click();
+      await p.getByText('.io saqlandi').first().waitFor({ timeout: 15000 });
+    };
+    try {
+      await edit('777000');
+      const changed = await publicPrice('io');
+      if (changed !== '777000') throw new Error(`public price ${changed}, expected 777000`);
+    } finally {
+      await p.keyboard.press('Escape').catch(() => {});
+      await edit('');
+    }
+    const after = await publicPrice('io');
+    if (after !== before) throw new Error(`price not restored: ${before} -> ${after}`);
+    await p.getByRole('tab', { name: /Sozlamalar/ }).click();
+    await p.getByText(/Ulanmagan/).first().waitFor({ timeout: 10000 });
+    await p.getByRole('tab', { name: /Buyurtmalar/ }).click();
+    await p.getByRole('table').first().waitFor({ timeout: 10000 });
   });
 
   // ---- customers

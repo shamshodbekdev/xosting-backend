@@ -70,6 +70,11 @@ async def _settings_out(request: Request, session: AsyncSession) -> SettingsOut:
     total = await session.scalar(select(func.count()).select_from(TldPrice)) or 0
     enabled = await session.scalar(select(func.count()).where(TldPrice.enabled.is_(True))) or 0
     rows = (await session.scalars(select(TldPrice).where(TldPrice.enabled.is_(True)))).all()
+    every = (await session.scalars(select(TldPrice))).all()
+    starting = pricing.fallback_zones(every, request.app.state.settings.tld_prices)
+    known = {r.tld for r in every}
+    total += sum(1 for tld in starting if tld not in known)
+    enabled += sum(1 for tld in starting if tld not in known)
     api = getattr(request.app.state, "registrar", None)
     contact = row.company_contact or {}
     return SettingsOut(
@@ -88,7 +93,7 @@ async def _settings_out(request: Request, session: AsyncSession) -> SettingsOut:
         last_sync_error=row.last_sync_error,
         zones_total=total,
         zones_enabled=enabled,
-        zones_sellable=sum(1 for r in rows if pricing.sellable(r)),
+        zones_sellable=sum(1 for r in rows if pricing.sellable(r)) + len(starting),
         company_contact_complete=all(contact.get(f) for f in registrar.CONTACT_FIELDS),
     )
 
@@ -171,6 +176,8 @@ class ZoneOut(BaseModel):
     price_transfer: Decimal | None
     cost_synced_at: datetime | None
     domains: int = 0
+    # sold at the static starting price until the registrar's prices arrive
+    temporary: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -192,8 +199,15 @@ class ZonePage(BaseModel):
     total: int
 
 
+def _temporary(item: ZoneOut, price: Decimal) -> ZoneOut:
+    item.temporary = True
+    item.price_register = item.price_renew = item.price_transfer = pricing.whole(price)
+    return item
+
+
 @router.get("/tlds", response_model=ZonePage)
 async def list_zones(
+    request: Request,
     session: Session,
     _: Staff,
     q: str = "",
@@ -223,11 +237,27 @@ async def list_zones(
             )
         ).all()
     )
+    every = (await session.scalars(select(TldPrice))).all()
+    starting = pricing.fallback_zones(every, request.app.state.settings.tld_prices)
     items = []
     for row in rows:
         item = ZoneOut.model_validate(row)
         item.domains = counts.get(row.tld, 0)
-        items.append(item)
+        items.append(_temporary(item, starting[row.tld]) if row.tld in starting else item)
+    # zones of the starting list that have no row yet (before the first price sync)
+    known = {row.tld for row in every}
+    needle = q.strip().lower().lstrip(".")
+    for tld, price in starting.items():
+        if tld in known or (needle and needle not in tld) or enabled is False or offset:
+            continue
+        blank = ZoneOut(
+            tld=tld, provider=Provider.AUTO, enabled=True, sort_order=900,
+            cost_register=None, cost_renew=None, cost_transfer=None, markup_percent=None,
+            manual_register=None, manual_renew=None, manual_transfer=None,
+            price_register=None, price_renew=None, price_transfer=None, cost_synced_at=None,
+        )  # fmt: skip
+        items.append(_temporary(blank, price))
+        total += 1
     return ZonePage(items=items, total=total)
 
 
@@ -254,7 +284,12 @@ async def _republish(request: Request, session: AsyncSession) -> None:
 async def update_zone(
     tld: str, payload: ZoneIn, request: Request, session: Session, _: Staff
 ) -> ZoneOut:
-    row = await session.get(TldPrice, tld.lower().lstrip("."))
+    tld = tld.lower().lstrip(".")
+    starting = request.app.state.settings.tld_prices or {}
+    row = await session.get(TldPrice, tld)
+    if row is None and tld in starting:  # first edit of a zone from the starting list
+        row = TldPrice(tld=tld, provider=Provider.AUTO, enabled=True, sort_order=900)
+        session.add(row)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Zone not found.")
     for field, value in payload.model_dump(exclude_unset=True, exclude={"clear"}).items():
@@ -263,14 +298,17 @@ async def update_zone(
     for field in payload.clear:
         setattr(row, field, None)
     await _republish(request, session)
-    if row.enabled and not row.price_register:
+    if row.enabled and not row.price_register and tld not in starting:
         row.enabled = False
         await _republish(request, session)
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             "This zone has no price yet: type a registration price or sync prices first.",
         )
-    return ZoneOut.model_validate(row)
+    out = ZoneOut.model_validate(row)
+    if row.enabled and not row.price_register:
+        out = _temporary(out, Decimal(starting[tld]))
+    return out
 
 
 class ZoneCreate(BaseModel):

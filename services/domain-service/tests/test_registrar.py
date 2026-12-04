@@ -465,3 +465,24 @@ def test_without_registrar_the_old_list_stays_on_sale(tmp_path, monkeypatch):
         d = row(client, "kalitsiz.com")
         assert d.job_state == JobState.HELD and "not connected" in d.last_error
         assert client.get(URL, headers=headers).json()[0]["stage"] == "registering"
+
+
+def test_staff_can_price_the_starting_zones_before_the_first_sync(client):
+    """No registrar yet: .com is listed (temporary price), editable, and reverts when cleared."""
+    staff = {"Authorization": f"Bearer {make_token(str(uuid.uuid4()), 'staff')}"}
+    zones = {z["tld"]: z for z in client.get(f"{ADMIN}/tlds", headers=staff).json()["items"]}
+    assert zones["com"]["temporary"] is True and zones["com"]["price_register"] == "165000"
+    assert client.get(f"{ADMIN}/settings", headers=staff).json()["zones_sellable"] == 5
+
+    r = client.put(f"{ADMIN}/tlds/com", json={"manual_register": "150000"}, headers=staff)
+    assert r.status_code == 200 and r.json()["price_register"] == "150000"
+    prices = {t["tld"]: t["register"] for t in client.get(f"{URL}/tlds").json()}
+    assert prices["com"] == "150000"
+
+    r = client.put(f"{ADMIN}/tlds/com", json={"clear": ["manual_register"]}, headers=staff)
+    assert r.status_code == 200 and r.json()["temporary"] is True
+    prices = {t["tld"]: t["register"] for t in client.get(f"{URL}/tlds").json()}
+    assert prices["com"] == "165000"
+
+    assert client.put(f"{ADMIN}/tlds/io", json={"enabled": False}, headers=staff).status_code == 200
+    assert "io" not in {t["tld"] for t in client.get(f"{URL}/tlds").json()}

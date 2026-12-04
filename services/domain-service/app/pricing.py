@@ -167,7 +167,8 @@ async def recompute(session: AsyncSession) -> int:
 def fallback_zones(rows, fallback: dict[str, Decimal] | None) -> dict[str, Decimal]:
     """Zones of the static list (TLD_PRICES) with no catalogue row yet: still sold at that
     price, so nothing disappears from sale before the registrar's prices arrive."""
-    known = {row.tld for row in rows}
+    # a row decides once it has a price or staff switched the zone off
+    known = {row.tld for row in rows if sellable(row) or not row.enabled}
     return {tld: Decimal(p) for tld, p in (fallback or {}).items() if tld not in known}
 
 

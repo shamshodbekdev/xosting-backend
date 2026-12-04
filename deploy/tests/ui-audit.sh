@@ -44,6 +44,7 @@ cleanup() {
       id "$u" > /dev/null 2>&1 && timeout 300 $MGR -m ispmgr user.delete elid="$u" > /dev/null
     done
     sql hosting_db "delete from hosting_accounts where user_id='$USER_ID'" > /dev/null
+    sql domain_db "delete from domains where user_id='$USER_ID'" > /dev/null
     sql billing_db "begin;
       delete from billing_wallettransaction where user_id='$USER_ID';
       delete from billing_payment where user_id='$USER_ID';
@@ -306,13 +307,49 @@ const MY_PAGES = ['/dashboard', '/dashboard/services', '/dashboard/domains', '/d
     check('top-up rejects an amount below the minimum', new URL(p.url()).hostname === new URL(E.MY).hostname && (await p.getByText(/Minimal|kamida/i).count()) > 0);
   });
 
-  await step('domain window opens and validates', async () => {
+  await step('domain search shows free names with prices', async () => {
     await p.goto(E.MY + '/dashboard/domains', { waitUntil: 'networkidle' });
-    await p.getByRole('button', { name: /Domen qo'shish|Domen/ }).first().click();
-    await p.fill('#domain-name', 'not a domain');
-    await p.locator('[role=dialog] button[type=submit]').click();
-    await p.waitForTimeout(800);
-    check('domain window opens and validates', (await p.locator('#domain-name[aria-invalid=true]').count()) > 0);
+    await p.getByRole('button', { name: 'Yangi domen' }).click();
+    await p.fill('#domain-search', 'yaroqsiz nom!');
+    await p.getByRole('button', { name: 'Tekshirish' }).click();
+    await p.waitForTimeout(1500);
+    const invalid = (await p.getByText(/Nom noto'g'ri/).count()) > 0;
+    await p.fill('#domain-search', E.DOMAIN_LABEL);
+    await p.getByRole('button', { name: 'Tekshirish' }).click();
+    await p.getByText(/natijalar/).first().waitFor({ timeout: 20000 });
+    const free = await p.getByText("Bo'sh", { exact: true }).count();
+    const priced = await p.getByText(/so.m/).count();
+    check('domain search shows free names with prices', invalid && free > 0 && priced > 0, `invalid=${invalid} free=${free} priced=${priced}`);
+  });
+
+  await step('buying a domain opens the pay window and the card explains it', async () => {
+    const row = p.locator('li').filter({ hasText: E.DOMAIN_LABEL + '.com' });
+    await row.getByRole('button', { name: /Sotib olish/ }).click();
+    const order = p.locator('[role=dialog]').first();
+    await order.getByText('Keyin nima bo\'ladi?').waitFor();
+    await order.getByRole('button', { name: 'Buyurtma berish' }).click();
+    await p.getByRole('dialog').getByText(/To.lash|to.lov/i).first().waitFor({ timeout: 20000 });
+    await p.keyboard.press('Escape');
+    await p.waitForTimeout(500);
+    const card = p.locator('li').filter({ hasText: E.DOMAIN_LABEL + '.com' });
+    const waiting = (await card.getByText("To'lov kutilmoqda").count()) > 0;
+    const payButton = (await card.getByRole('button', { name: /To.lash/ }).count()) > 0;
+    check('buying a domain opens the pay window and the card explains it', waiting && payButton, `waiting=${waiting} pay=${payButton}`);
+  });
+
+  await step('price list and transfer form are clear', async () => {
+    await p.goto(E.MY + '/dashboard/domains', { waitUntil: 'networkidle' });
+    await p.screenshot({ path: '/out/domains-mine.png' });
+    await p.getByRole('button', { name: 'Narxlar', exact: true }).click({ timeout: 10000 });
+    const zones = await p.locator('table tbody tr').count();
+    await p.screenshot({ path: '/out/domains-prices.png' });
+    await p.getByRole('button', { name: "Ko'chirib kelish", exact: true }).click({ timeout: 10000 });
+    await p.fill('#transfer-domain', 'example.com');
+    await p.getByRole('button', { name: "Ko'chirishni boshlash" }).click();
+    await p.waitForTimeout(500);
+    await p.screenshot({ path: '/out/domains-transfer.png' });
+    const asksCode = (await p.locator('#transfer-code[aria-invalid=true]').count()) > 0;
+    check('price list and transfer form are clear', zones >= 4 && asksCode, `zones=${zones} asksCode=${asksCode}`);
   });
 
   await step('sign out ends the session', async () => {
@@ -332,7 +369,7 @@ const MY_PAGES = ['/dashboard', '/dashboard/services', '/dashboard/domains', '/d
 })().catch((e) => { console.log('crash', e.message); process.exit(1); });
 JS
 docker run --rm --network host -v "$WORK:/w" -v "$SHOTS:/out" -w /w \
-  -e API="$API" -e MY="$MY_ORIGIN" -e AUTH="$AUTH_ORIGIN" -e LANDING="$LANDING" \
+  -e API="$API" -e MY="$MY_ORIGIN" -e AUTH="$AUTH_ORIGIN" -e LANDING="$LANDING" -e DOMAIN_LABEL="e2e-ui-$(date +%s)" \
   -e EMAIL="$EMAIL" -e PASSWORD="$PASSWORD" -e ONLY="${ONLY:-}" "$PLAYWRIGHT_IMAGE" \
   sh -c 'npm i -s playwright@1.58.0 axe-core@4 > /dev/null 2>&1
          [ "$ONLY" = use ] || node audit.js | tail -2
