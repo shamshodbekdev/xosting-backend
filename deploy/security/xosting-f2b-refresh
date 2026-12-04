@@ -1,0 +1,11 @@
+#!/bin/bash
+# Reload the web jails when a site log appears or disappears (fail2ban expands log globs
+# only when a jail starts). Run by xosting-f2b-refresh.timer every 10 minutes.
+set -euo pipefail
+state=/var/lib/xosting-f2b-refresh.list
+now=$(ls -1 /var/log/nginx/*access.log /var/www/httpd-logs/*.access.log 2>/dev/null | sort)
+if [ "$now" != "$(cat "$state" 2>/dev/null)" ]; then
+  for jail in xosting-scanners xosting-wp-login; do fail2ban-client reload "$jail" > /dev/null; done
+  printf '%s' "$now" > "$state"
+  logger -t xosting-f2b-refresh "web jails reloaded: $(echo "$now" | wc -l) logs"
+fi

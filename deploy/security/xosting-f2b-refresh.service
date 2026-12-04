@@ -1,0 +1,8 @@
+[Unit]
+Description=Reload fail2ban web jails when site logs change
+After=fail2ban.service
+Requires=fail2ban.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/xosting-f2b-refresh

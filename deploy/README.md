@@ -560,6 +560,24 @@ or 10001, and never put a quota on them.
 | Customers | CageFS for every preset, LVE limits, MySQL Governor, PHP per-user via LSAPI |
 | SELinux | Disabled (as installed by CloudLinux/ISPmanager) |
 
+
+### Automatic attack blocking and malware scans (deploy/security)
+
+`deploy/security/install.sh` (root, re-runnable) installs:
+
+| What | Detail |
+|---|---|
+| fail2ban `xosting-scanners` | 2 requests for `.env`, `.git/`, `.svn/`, whole-site archives (`site.zip`, `backup.sql`...), `eval-stdin.php`... on any site (platform and customer logs) within 1 h: banned 1 day, growing up to a week |
+| fail2ban `xosting-wp-login` | 10 POSTs to `wp-login.php` / `xmlrpc.php` in 2 min: 1 h |
+| fail2ban `exim`, `dovecot`, `proftpd` | mail and FTP password guessing |
+| fail2ban `recidive` | banned 3 times in a day: every port for a week (now with iptables; it used firewalld, which is off) |
+| `xosting-f2b-refresh.timer` | reloads the web jails when a site log appears (fail2ban expands globs only at start) |
+| sysctl `95-xosting-hardening.conf` | SYN cookies, no redirects/source routing, loose rp_filter (Docker-safe), dmesg/kptr/ptrace/BPF restrictions |
+| ClamAV | `xosting-malware-scan` daily (changed files) and weekly (all), report only: `/var/lib/xosting-malware/report.json`; the alert bot sends new findings to Telegram |
+
+The server's own IP, the Docker network and the administrator IP are never banned
+(`ignoreip` in `90-xosting.local`). Unban: `fail2ban-client set <jail> unbanip <ip>`.
+
 ## Backups
 
 `xosting-backup.timer` runs `deploy/backup/xosting-backup.sh` every night at 03:15

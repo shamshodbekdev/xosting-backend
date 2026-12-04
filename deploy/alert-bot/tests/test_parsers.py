@@ -116,3 +116,15 @@ class ParserTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_malware_news_reports_only_new_findings():
+    from xosting_alert.checks import malware_news
+
+    report = {"infected": [
+        {"path": "/var/www/u1/data/www/a.php", "signature": "Php.Webshell-1", "account": "u1"},
+        {"path": "/var/www/u2/data/www/b.php", "signature": "Php.Malware-2", "account": "u2"},
+    ]}
+    assert len(malware_news(report, [])) == 2
+    seen = ["/var/www/u1/data/www/a.php|Php.Webshell-1"]
+    assert [f["account"] for f in malware_news(report, seen)] == ["u2"]

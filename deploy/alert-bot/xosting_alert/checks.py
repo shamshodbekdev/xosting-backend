@@ -541,6 +541,38 @@ def check_security(ctx: Context) -> list[Finding]:
     return []
 
 
+MALWARE_REPORT = "/var/lib/xosting-malware/report.json"
+
+
+def malware_news(report: dict, seen: list[str]) -> list[dict]:
+    """Infected files of ``report`` not reported before (``seen``: "path|signature")."""
+    known = set(seen)
+    return [f for f in report.get("infected") or []
+            if f"{f.get('path')}|{f.get('signature')}" not in known]
+
+
+def check_malware(ctx: Context) -> list[Finding]:
+    """ClamAV report of hosting accounts (deploy/security/xosting-malware-scan)."""
+    try:
+        with open(MALWARE_REPORT, encoding="utf-8") as fh:
+            report = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    st = ctx.state.setdefault("malware", {"scanned_at": 0, "seen": []})
+    if report.get("scanned_at", 0) <= st["scanned_at"]:
+        return []
+    st["scanned_at"] = report.get("scanned_at", 0)
+    new = malware_news(report, st["seen"])
+    st["seen"] = [f"{f.get('path')}|{f.get('signature')}" for f in report.get("infected") or []]
+    if new:
+        lines = [f"• <code>{esc(f.get('account', '?'))}</code> {esc(f.get('signature', ''))}\n"
+                 f"  <code>{esc(f.get('path', ''))}</code>" for f in new[:10]]
+        more = f"\n… va yana {len(new) - 10} ta" if len(new) > 10 else ""
+        ctx.event(f"🦠 <b>Zararli fayl topildi ({len(new)} ta)</b>\n" + "\n".join(lines) + more
+                  + "\n\nFayllar o'chirilmadi. Tekshirib, mijoz bilan bog'laning.", critical=True)
+    return []
+
+
 def check_fail2ban(ctx: Context) -> list[Finding]:
     st = ctx.state
     rc, _ = ctx.run(["iptables", "-w", "5", "-n", "-L", "f2b-sshd"], 15)
@@ -887,6 +919,7 @@ CHECKS: dict[str, tuple[Callable[[Context], list[Finding]], int]] = {
     "ssh": (check_ssh_logins, 60),
     "security": (check_security, 60),
     "fail2ban": (check_fail2ban, 60),
+    "malware": (check_malware, 300),
     "exim": (check_exim, 60),
     "governor": (check_governor, 60),
     "payments": (check_payments, 60),

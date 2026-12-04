@@ -1,0 +1,9 @@
+[Unit]
+Description=Reload fail2ban web jails when site logs change (every 10 min)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

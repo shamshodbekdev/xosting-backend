@@ -1,0 +1,33 @@
+# xosting.net additions (loaded after jail.local). Administrator IP never banned.
+[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1 144.124.196.41 82.23.250.213 172.30.0.0/24
+bantime.increment = true
+bantime.maxtime = 1w
+
+[sshd]
+enabled = true
+maxretry = 3
+
+[nginx-http-auth]
+enabled = true
+port = http,https
+logpath = /var/log/nginx/error.log
+
+[nginx-botsearch]
+enabled = true
+port = http,https
+logpath = /var/log/nginx/access.log
+          /var/log/nginx/xosting-*.access.log
+
+[nginx-limit-req]
+enabled = true
+port = http,https
+logpath = /var/log/nginx/error.log
+          /var/log/nginx/xosting-*.error.log
+
+[recidive]
+enabled = true
+backend = auto
+logpath = /var/log/fail2ban.log
+bantime = 1w
+findtime = 1d

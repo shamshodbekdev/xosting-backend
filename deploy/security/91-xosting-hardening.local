@@ -1,0 +1,56 @@
+# xosting.net: automatic blocking of attacks (2026-12-04). firewalld is off on this host
+# (ISPmanager owns iptables), so every action here is iptables.
+[DEFAULT]
+banaction = iptables-multiport
+banaction_allports = iptables-allports
+
+# Vulnerability scanners on any site (platform + customer sites): 2 hits -> 1 day, repeat
+# offenders grow up to a week (bantime.increment) and recidive.
+[xosting-scanners]
+enabled  = true
+backend  = auto
+filter   = xosting-scanners
+port     = http,https
+logpath  = /var/log/nginx/*access.log
+           /var/www/httpd-logs/*.access.log
+maxretry = 2
+findtime = 1h
+bantime  = 1d
+
+# WordPress / XML-RPC password guessing: 10 POSTs in 2 minutes.
+[xosting-wp-login]
+enabled  = true
+backend  = auto
+filter   = xosting-wp-login
+port     = http,https
+logpath  = /var/log/nginx/*access.log
+           /var/www/httpd-logs/*.access.log
+maxretry = 10
+findtime = 2m
+bantime  = 1h
+
+# Mail password guessing (SMTP AUTH and IMAP/POP3).
+[exim]
+enabled  = true
+backend  = auto
+port     = smtp,465,submission
+logpath  = /var/log/exim/main.log
+           /var/log/exim/reject.log
+maxretry = 5
+
+[dovecot]
+enabled  = true
+backend  = systemd
+port     = pop3,pop3s,imap,imaps,submission,465,sieve
+
+# FTP password guessing.
+[proftpd]
+enabled  = true
+backend  = systemd
+journalmatch = _SYSTEMD_UNIT=proftpd.service
+port     = ftp,ftp-data,ftps,ftps-data
+maxretry = 5
+
+# Anyone banned 3 times in a day: every port, one week.
+[recidive]
+maxretry = 3
