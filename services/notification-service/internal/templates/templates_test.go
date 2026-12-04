@@ -52,3 +52,46 @@ func TestStaffAudienceAndUnknownEvents(t *testing.T) {
 		t.Fatal("unknown events must not be supported")
 	}
 }
+
+func TestTrialTemplates(t *testing.T) {
+	reg, _ := NewRegistry()
+	started, err := reg.Render("subscription.trial_started", Data{
+		FirstName: "Abdulaziz",
+		Payload: map[string]any{
+			"plan_name": "Start", "hours": float64(24),
+			"trial_ends_at": "2026-12-05T15:40:00.123456+00:00",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Abdulaziz", "Start tarifida 24 soatlik", "05.12.2026 20:40 (Toshkent vaqti)"} {
+		if !strings.Contains(started.Email, want) {
+			t.Errorf("trial start email missing %q:\n%s", want, started.Email)
+		}
+	}
+
+	ended, err := reg.Render("subscription.suspended", Data{
+		FirstName: "Abdulaziz",
+		Payload: map[string]any{
+			"reason": "trial_ended", "plan_name": "Start", "resource_ref": "xs3.xosting.net",
+			"number": "INV-2026-000050", "total": "12000.00", "currency": "UZS",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(ended.Subject, "Sinov muddati tugadi") {
+		t.Errorf("subject = %q", ended.Subject)
+	}
+	for _, want := range []string{"xs3.xosting.net", "INV-2026-000050", "12000.00 UZS", "boshqa tarifni", "my.xosting.net"} {
+		if !strings.Contains(ended.Email, want) || !strings.Contains(ended.Telegram, strings.Split(want, " ")[0]) {
+			t.Errorf("trial end message missing %q:\n%s\n%s", want, ended.Email, ended.Telegram)
+		}
+	}
+
+	unpaid, _ := reg.Render("subscription.suspended", Data{Payload: map[string]any{}})
+	if unpaid.Subject != "Service suspended due to non-payment" || strings.Contains(unpaid.Email, "Sinov") {
+		t.Errorf("an unpaid suspension must keep its own text: %+v", unpaid)
+	}
+}

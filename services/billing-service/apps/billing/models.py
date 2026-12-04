@@ -114,6 +114,9 @@ class Subscription(TimestampedModel):
     resource_ref = models.CharField(
         max_length=128, blank=True, help_text="Identifier of the provisioned resource."
     )
+    # Free trial granted by staff (services.grant_trial): no invoice for the trial period;
+    # when it ends the service is suspended at once and a first invoice is issued.
+    is_trial = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["-created_at"]

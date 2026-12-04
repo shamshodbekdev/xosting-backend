@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
+	"time"
 )
+
+var tashkent = time.FixedZone("UZT", 5*60*60)
 
 // Audience decides who receives a notification.
 type Audience int
@@ -80,9 +83,24 @@ var specs = map[string]Spec{
 		Telegram: "⚠️ Invoice {{p . \"number\"}} ({{money .}}) is overdue. Pay now to avoid suspension.",
 	},
 	"subscription.suspended": {
-		Subject:  "Service suspended due to non-payment",
-		Email:    "Hi {{name .}},\n\none of your services was suspended because an invoice remained unpaid. Pay the outstanding invoice to restore it automatically." + signature,
-		Telegram: "⛔ A service was suspended due to an unpaid invoice. Pay it to restore service.",
+		Subject: "{{if trial .}}Sinov muddati tugadi — hosting to'xtatildi{{else}}Service suspended due to non-payment{{end}}",
+		Email: "{{if trial .}}Assalomu alaykum, {{name .}}!\n\n" +
+			"{{p . \"plan_name\"}} tarifidagi bepul sinov muddatingiz tugadi va hosting ({{p . \"resource_ref\"}}) to'xtatildi. Fayllaringiz va bazalaringiz saqlanib turibdi.\n\n" +
+			"Davom ettirish uchun:\n" +
+			"1) {{p . \"number\"}} hisob-fakturasini ({{money .}}) to'lang — hosting shu zahoti qayta yoqiladi va to'lov kunidan boshlab 1 oy ishlaydi;\n" +
+			"2) yoki shaxsiy kabinetda boshqa tarifni tanlang.\n\n" +
+			"Kabinet: https://my.xosting.net\nQo'llanmalar: https://docs.xosting.net{{else}}" +
+			"Hi {{name .}},\n\none of your services was suspended because an invoice remained unpaid. Pay the outstanding invoice to restore it automatically.{{end}}" + signature,
+		Telegram: "{{if trial .}}⏰ Sinov muddati tugadi: {{p . \"resource_ref\"}} hostingi to'xtatildi. Davom ettirish uchun {{p . \"number\"}} hisob-fakturasini ({{money .}}) to'lang yoki kabinetda boshqa tarifni tanlang: https://my.xosting.net" +
+			"{{else}}⛔ A service was suspended due to an unpaid invoice. Pay it to restore service.{{end}}",
+	},
+	"subscription.trial_started": {
+		Subject: "{{p . \"plan_name\"}} tarifi: {{p . \"hours\"}} soatlik bepul sinov",
+		Email: "Assalomu alaykum, {{name .}}!\n\n" +
+			"Sizga {{p . \"plan_name\"}} tarifida {{p . \"hours\"}} soatlik bepul sinov hostingi berildi. Hosting tayyor bo'lgach alohida xat keladi.\n\n" +
+			"Sinov muddati {{datetime (p . \"trial_ends_at\")}} da tugaydi. Shundan keyin hosting to'xtatiladi; davom ettirish uchun hisob-fakturani to'lashingiz yoki boshqa tarifni tanlashingiz mumkin.\n\n" +
+			"Kabinet: https://my.xosting.net\nQo'llanmalar: https://docs.xosting.net" + signature,
+		Telegram: "🎁 {{p . \"plan_name\"}} tarifida {{p . \"hours\"}} soatlik bepul sinov hostingi berildi. Tugash vaqti: {{datetime (p . \"trial_ends_at\")}}.",
 	},
 	"hosting.account.provisioned": {
 		Subject: "Your hosting for {{p . \"domain\"}} is ready",
@@ -132,6 +150,17 @@ var funcs = template.FuncMap{
 		amount, _ := d.Payload["total"].(string)
 		currency, _ := d.Payload["currency"].(string)
 		return strings.TrimSpace(amount + " " + currency)
+	},
+	"trial": func(d Data) bool {
+		return d.Payload["reason"] == "trial_ended"
+	},
+	// datetime shows an RFC 3339 time in Tashkent time (UTC+5, no DST).
+	"datetime": func(iso string) string {
+		t, err := time.Parse(time.RFC3339Nano, iso)
+		if err != nil {
+			return iso
+		}
+		return t.In(tashkent).Format("02.01.2006 15:04") + " (Toshkent vaqti)"
 	},
 	"date": func(iso string) string {
 		if len(iso) >= 10 {

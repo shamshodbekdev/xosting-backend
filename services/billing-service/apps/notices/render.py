@@ -334,11 +334,12 @@ def subscription_created(evt: Event) -> str:
 
 def subscription_activated(evt: Event) -> str:
     sub = _subscription(evt)
-    title = (
-        "🔄 <b>Xizmat qayta faollashtirildi</b>"
-        if evt["type"] == "subscription.reactivated"
-        else "🚀 <b>Buyurtma faollashtirildi</b>"
-    )
+    if evt["type"] == "subscription.reactivated":
+        title = "🔄 <b>Xizmat qayta faollashtirildi</b>"
+    elif evt["payload"].get("trial"):
+        title = "🎁 <b>Bepul sinov faollashtirildi</b> (to'lovsiz)"
+    else:
+        title = "🚀 <b>Buyurtma faollashtirildi</b>"
     lines = [title, "", *_order_lines(evt, sub)]
     end = evt["payload"].get("current_period_end") or (sub and sub.current_period_end)
     lines += [
@@ -387,8 +388,11 @@ def subscription_cancelled(evt: Event) -> str:
 
 def subscription_suspended(evt: Event) -> str:
     sub = _subscription(evt)
+    trial = evt["payload"].get("reason") == "trial_ended"
     lines = [
-        "⛔️ <b>Xizmat to'lov qilinmagani uchun to'xtatildi</b>",
+        "⏰ <b>Bepul sinov muddati tugadi, xizmat to'xtatildi</b>"
+        if trial
+        else "⛔️ <b>Xizmat to'lov qilinmagani uchun to'xtatildi</b>",
         "",
         *_order_lines(evt, sub),
         f"🕒 Vaqt: {when(evt.get('occurred_at'))}",

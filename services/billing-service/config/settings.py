@@ -164,6 +164,12 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": env_int("HOSTING_EVENTS_PUMP_SECONDS", 15),
         "options": {"expires": 60},
     },
+    # free trials (services.grant_trial) are suspended within a minute of their end
+    "end-trials": {
+        "task": "billing.end_trials",
+        "schedule": 60,
+        "options": {"expires": 50},
+    },
     "expire-unpaid-plan-changes": {
         "task": "billing.expire_unpaid_plan_changes",
         "schedule": crontab(minute=50),

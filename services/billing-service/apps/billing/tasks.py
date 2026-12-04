@@ -67,3 +67,8 @@ def expire_unpaid_plan_changes() -> int:
     from . import plan_change
 
     return plan_change.expire_unpaid_changes()
+
+
+@shared_task(name="billing.end_trials", ignore_result=True)
+def end_trials() -> int:
+    return services.end_trials()

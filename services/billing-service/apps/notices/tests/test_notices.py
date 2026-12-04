@@ -306,6 +306,23 @@ def test_ticket_notices_carry_full_escaped_text(customer, customer_id):
     assert "Mijoz tiketga javob yozdi" in reply and "Rahmat &lt;3" in reply
 
 
+def test_trial_notices(fake_redis, customer, customer_id):
+    plan = Plan.objects.create(
+        code="hosting-start",
+        name="Start",
+        service_type="hosting",
+        price=Decimal("12000"),
+        period_months=1,
+    )
+    sub = services.grant_trial(customer_id, plan, hours=24, resource_ref="xs.xosting.net")
+    text = render.render(_published(fake_redis, "subscription.activated"))
+    assert "Bepul sinov faollashtirildi" in text and "gacha" in text
+
+    services.end_trials(sub.current_period_end + timedelta(seconds=1))
+    text = render.render(_published(fake_redis, "subscription.suspended"))
+    assert "Bepul sinov muddati tugadi" in text and "to'lov qilinmagani" not in text
+
+
 def test_order_lifecycle_notices(fake_redis, customer, customer_id):
     plan = Plan.objects.create(
         code="hosting-pro",

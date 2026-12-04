@@ -230,6 +230,7 @@ def _apply_paid_period(invoice: Invoice, now: datetime) -> None:
         subscription.current_period_start = start
     subscription.current_period_end = _period_end(start, subscription.period_months)
     subscription.status = Subscription.Status.ACTIVE
+    subscription.is_trial = False  # a paid period turns a trial into a normal subscription
     subscription.save()
 
     payload = {
@@ -308,6 +309,117 @@ def end_subscription(subscription_id: str, *, reason: str) -> Subscription | Non
     return subscription
 
 
+TRIAL_MAX_DAYS = 30
+
+
+@transaction.atomic
+def grant_trial(user_id: str, plan: Plan, *, hours: int, resource_ref: str = "") -> Subscription:
+    """Give a customer the service for ``hours`` without paying (staff decision).
+
+    No invoice is issued for the trial. The service is provisioned as for a paid order
+    (``subscription.activated``); ``end_trials`` suspends it when the time is up.
+    """
+    if not plan.is_active:
+        raise BillingError("This plan is no longer available.")
+    if plan.service_type != ServiceType.HOSTING:
+        raise BillingError("Only hosting plans can be tried for free.")
+    if not 1 <= hours <= TRIAL_MAX_DAYS * 24:
+        raise BillingError(f"A trial lasts 1 to {TRIAL_MAX_DAYS * 24} hours.")
+    if Subscription.objects.filter(user_id=user_id, is_trial=True).exists():
+        raise BillingError("This customer already has a trial.")
+    now = timezone.now()
+    subscription = Subscription.objects.create(
+        user_id=user_id,
+        plan=plan,
+        period_months=plan.period_months,
+        resource_ref=resource_ref,
+        status=Subscription.Status.ACTIVE,
+        is_trial=True,
+        current_period_start=now,
+        current_period_end=now + timedelta(hours=hours),
+    )
+    publish_event(
+        "subscription.activated",
+        user_id=str(user_id),
+        payload={
+            "subscription_id": str(subscription.id),
+            "plan_code": plan.code,
+            "service_type": plan.service_type,
+            "resource_ref": resource_ref,
+            "current_period_end": subscription.current_period_end.isoformat(),
+            "trial": True,
+        },
+    )
+    publish_event(
+        "subscription.trial_started",
+        user_id=str(user_id),
+        payload={
+            "subscription_id": str(subscription.id),
+            "plan_code": plan.code,
+            "plan_name": plan.name,
+            "hours": hours,
+            "trial_ends_at": subscription.current_period_end.isoformat(),
+        },
+    )
+    logger.info(
+        "trial granted",
+        extra={"subscription_id": str(subscription.id), "plan": plan.code, "hours": hours},
+    )
+    return subscription
+
+
+def end_trials(now: datetime | None = None) -> int:
+    """Suspend trials whose time is up and issue their first invoice.
+
+    Paying that invoice reactivates the same account (files kept) for a full period
+    from the payment; the customer may instead order another plan.
+    """
+    now = now or timezone.now()
+    ended = 0
+    ids = list(
+        Subscription.objects.filter(
+            is_trial=True, status=Subscription.Status.ACTIVE, current_period_end__lte=now
+        ).values_list("pk", flat=True)
+    )
+    for pk in ids:
+        with transaction.atomic():
+            subscription = (
+                Subscription.objects.select_for_update()
+                .select_related("plan")
+                .filter(pk=pk, is_trial=True, status=Subscription.Status.ACTIVE)
+                .first()
+            )
+            if subscription is None:  # paid or handled meanwhile
+                continue
+            subscription.status = Subscription.Status.SUSPENDED
+            subscription.save(update_fields=["status", "updated_at"])
+            invoice = subscription.invoices.filter(status__in=Invoice.PAYABLE_STATUSES).first()
+            if invoice is None:
+                invoice = _issue_invoice(
+                    subscription,
+                    kind=Invoice.Kind.RENEWAL,
+                    now=now,
+                    period_start=None,  # the paid period starts at payment
+                    due_at=now + timedelta(days=settings.BILLING_INVOICE_DUE_DAYS),
+                )
+            # one notice: "your trial ended, pay this invoice or choose another plan"
+            publish_event(
+                "subscription.suspended",
+                user_id=str(subscription.user_id),
+                payload={
+                    **_invoice_payload(invoice),
+                    "subscription_id": str(subscription.id),
+                    "resource_ref": subscription.resource_ref,
+                    "reason": "trial_ended",
+                    "plan_name": subscription.plan.name,
+                },
+            )
+            ended += 1
+    if ended:
+        logger.info("trials ended", extra={"count": ended})
+    return ended
+
+
 def generate_renewal_invoices(now: datetime | None = None) -> int:
     """Issue renewal invoices for subscriptions whose period ends soon."""
     now = now or timezone.now()
@@ -315,6 +427,7 @@ def generate_renewal_invoices(now: datetime | None = None) -> int:
     candidates = Subscription.objects.filter(
         status__in=[Subscription.Status.ACTIVE, Subscription.Status.PAST_DUE],
         auto_renew=True,
+        is_trial=False,  # a trial's first invoice is issued when it ends (end_trials)
         current_period_end__lte=horizon,
     ).select_related("plan")
 
