@@ -207,8 +207,8 @@ domain-service and `domain-worker`, and its name never appears to customers.
   billing-service, so invoices always match the page.
 * **Before the registrar is connected** the zones of `TLD_PRICES` stay on sale at those
   starting prices; paid orders wait as "To'xtab turibdi" in admin until it is connected.
-  `.uz` is sold by hand: after payment staff registers it at the local registry and presses
-  *Bajarildi*.
+  `.uz` is not sold. A zone the registrar lacks can still be added in admin as "sold by
+  hand" (staff registers it and presses *Bajarildi*).
 * **Jobs:** paid invoice -> job queued -> sent to the registrar -> polled -> nameservers set to
   ns1/ns2.xosting.net -> customer notified. Failures are retried (up to 8 times, backing off)
   and then shown to staff with a Telegram/email alert (`domain.action_required`).
