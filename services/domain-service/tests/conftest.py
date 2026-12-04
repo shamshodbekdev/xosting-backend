@@ -90,3 +90,18 @@ def customer_headers() -> dict[str, str]:
 @pytest.fixture
 def staff_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {make_token(str(uuid.uuid4()), 'staff')}"}
+
+
+@pytest.fixture(autouse=True)
+def hand_sold_zone(monkeypatch):
+    """Tests use .uz as an example of a zone staff sells by hand (production sells none)."""
+    from decimal import Decimal
+
+    from app import catalog, pricing
+
+    monkeypatch.setattr(pricing, "MANUAL_ZONES", {"uz": Decimal("60000")})
+    monkeypatch.setattr(catalog, "MANUAL_ZONES", pricing.MANUAL_ZONES)
+    monkeypatch.setenv(
+        "TLD_PRICES",
+        '{"uz": "60000", "com": "165000", "net": "185000", "org": "175000", "io": "520000"}',
+    )

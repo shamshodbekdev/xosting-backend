@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import Domain, DomainStatus, Provider, TldPrice
-from .pricing import fallback_zones, sellable, whole, zone_of
+from .pricing import MANUAL_ZONES, fallback_zones, sellable, whole, zone_of
 from .rdap import Availability
 from .registrar_api import RegistrarError
 from .validation import InvalidDomain, normalise_domain
@@ -60,7 +60,7 @@ async def zones(session: AsyncSession, fallback: dict[str, Decimal]) -> dict[str
         if sellable(row)
     }
     for tld, price in fallback_zones(rows, fallback).items():  # not synced yet
-        provider = Provider.MANUAL if tld == "uz" else Provider.AUTO
+        provider = Provider.MANUAL if tld in MANUAL_ZONES else Provider.AUTO
         out[tld] = Zone(tld, provider, whole(price), whole(price), whole(price), 900)
     return out
 

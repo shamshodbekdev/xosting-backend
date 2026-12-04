@@ -208,7 +208,7 @@ DOMAIN_TLD_PRICES = {
     str(tld).lower().lstrip("."): Decimal(str(price))
     for tld, price in env_json(
         "TLD_PRICES",
-        {"uz": "60000", "com": "165000", "net": "185000", "org": "175000", "io": "520000"},
+        {"com": "165000", "net": "185000", "org": "175000", "io": "520000"},
     ).items()
 }
 

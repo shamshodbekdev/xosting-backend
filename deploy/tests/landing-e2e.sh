@@ -200,10 +200,11 @@ const digits = (s) => Number(String(s).replace(/[^\d]/g, ''));
 
   await step('domain search rejects an unsupported zone', async () => {
     const input = p.locator('form[role=search] input');
-    await input.fill('example.xyz');
+    await input.fill('example.uz');
     await input.press('Enter');
     await p.waitForTimeout(500);
-    check('domain search rejects an unsupported zone', /\.uz/.test(await p.locator('form[role=search] [role=alert]').innerText()));
+    const text = await p.locator('form[role=search] [role=alert]').innerText();
+    check('domain search rejects an unsupported zone', /\.com/.test(text) && !/\.uz\b/.test(text), text);
   });
 
   await step('domain search finds a free name with a price and an order link', async () => {
@@ -216,7 +217,8 @@ const digits = (s) => Number(String(s).replace(/[^\d]/g, ''));
     await order.waitFor({ timeout: 20000 });
     const href = decodeURIComponent(await order.getAttribute('href'));
     const others = await p.locator('#domain ul li').count();
-    check('domain search finds a free name with a price and an order link', href.includes(`domain=${name}.com`) && others === 4, `${href} others=${others}`);
+    const zones = Math.min(6, (await (await fetch(E.API + '/api/v1/domains/tlds')).json()).length);
+    check('domain search finds a free name with a price and an order link', href.includes(`domain=${name}.com`) && others === zones - 1, `${href} others=${others} zones=${zones}`);
   });
 
   await step('domain search reports a taken name', async () => {

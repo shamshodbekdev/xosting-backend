@@ -48,7 +48,6 @@ class Settings(BaseSettings):
 
     # Fallback yearly prices (UZS) used only until the first price sync has run.
     tld_prices: dict[str, Decimal] = {
-        "uz": Decimal("60000"),
         "com": Decimal("165000"),
         "net": Decimal("185000"),
         "org": Decimal("175000"),

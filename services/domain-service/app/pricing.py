@@ -96,7 +96,8 @@ DEFAULT_ENABLED = (
     "in",
 )
 # Zones the registrar does not sell; staff registers them with a local registry.
-MANUAL_ZONES = {"uz": Decimal("60000")}
+# zones seeded as "sold by hand" on start-up (none: .uz is not sold)
+MANUAL_ZONES: dict[str, Decimal] = {}
 
 
 async def get_settings_row(session: AsyncSession) -> PricingSettings:

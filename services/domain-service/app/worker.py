@@ -136,8 +136,18 @@ class Worker:
         finally:
             await redis.delete(LOCK_KEY)
 
+    async def republish(self) -> None:
+        """Publish the price list once at start-up, so a deploy or migration that changed
+        zones reaches billing-service without waiting for the next price sync."""
+        try:
+            async with self.state.sessionmaker() as session:
+                await pricing.publish(session, self.state.redis, self.state.settings.tld_prices)
+        except Exception:
+            logger.exception("price list publish failed")
+
     async def run(self, stop: asyncio.Event) -> None:
         await self.ensure_group()
+        await self.republish()
         logger.info("domain worker started", extra={"consumer": self.name})
 
         async def events() -> None:
