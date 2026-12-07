@@ -791,6 +791,12 @@ deploy/xostingctl compose exec -T auth-service python manage.py remind_unverifie
 `deploy/tests/verify-e2e.sh` (11 checks) signs up with the local mailbox
 `no-reply@xosting.net`. It reads the real e-mail from its Maildir, confirms, and cleans up.
 
+## Themes across the sites
+
+xosting.net, auth.xosting.net and my.xosting.net open in the light theme by default. A
+visitor's choice is stored in the `xosting-theme` cookie on `.xosting.net`, so switching on
+one site switches all of them. The admin panel is dark only.
+
 ## docs.xosting.net (customer guides)
 
 Public guides in Uzbek, readable without signing in: getting started, payments, domains and
