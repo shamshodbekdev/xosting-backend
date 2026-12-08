@@ -21,8 +21,14 @@ spf=$(txt "$DOMAIN" | grep -i '^v=spf1' | head -1)
 if [ -n "$spf" ] && grep -qE "ip4:$IP([ /]|$)|(^| )a( |$)|(^| )mx( |$)" <<< "$spf"; then ok "SPF: $spf"; else bad "SPF on $DOMAIN (now: ${spf:-none})"; fi
 
 want=$(openssl rsa -in "$KEY" -pubout -outform DER 2>/dev/null | base64 -w0)
-dkim=$(q TXT "dkim._domainkey.$DOMAIN" | tr -d '" \n' | grep -o 'p=[A-Za-z0-9+/=]*' | head -1 | cut -d= -f2-)
-if [ -n "$want" ] && [ "$dkim" = "$want" ]; then ok "DKIM: key matches the server's"; else bad "DKIM on dkim._domainkey.$DOMAIN (${dkim:+wrong key}${dkim:-none})"; fi
+dkim_ok=0; dkim_seen=""
+for ns in 1.1.1.1 8.8.8.8; do  # each resolver on its own; a long TXT comes in 255-byte strings
+  got=$(dig +short TXT "dkim._domainkey.$DOMAIN" @"$ns" | head -1 | tr -d '" ' | grep -o 'p=[A-Za-z0-9+/=]*' | cut -d= -f2-)
+  dkim_seen="$dkim_seen${got:+$ns }"
+  [ -n "$want" ] && [ "$got" = "$want" ] && dkim_ok=$((dkim_ok + 1))
+done
+if [ "$dkim_ok" = 2 ]; then ok "DKIM: key matches the server's (both resolvers)"
+else bad "DKIM on dkim._domainkey.$DOMAIN (matching on $dkim_ok of 2 resolvers; answered: ${dkim_seen:-none})"; fi
 
 dmarc=$(txt "_dmarc.$DOMAIN" | grep -i '^v=DMARC1' | head -1)
 [ -n "$dmarc" ] && ok "DMARC: $dmarc" || bad "DMARC on _dmarc.$DOMAIN"
