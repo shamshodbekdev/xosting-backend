@@ -1,12 +1,14 @@
 package channels
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/hex"
 	"fmt"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -26,7 +28,7 @@ type SMTPConfig struct {
 	Timeout  time.Duration
 }
 
-// EmailSender delivers plain-text UTF-8 email over SMTP.
+// EmailSender delivers UTF-8 email (plain text + HTML) over SMTP.
 type EmailSender struct {
 	cfg  SMTPConfig
 	from *mail.Address
@@ -110,10 +112,12 @@ func (s *EmailSender) Send(ctx context.Context, msg Message) error {
 	return client.Quit()
 }
 
-// BuildMIME renders an RFC 5322 message with a UTF-8 plain-text body.
+// BuildMIME renders an RFC 5322 message: multipart/alternative with the plain-text body
+// and its HTML rendering, both UTF-8 quoted-printable (safe for any line length).
 func BuildMIME(from, to *mail.Address, subject, body string) []byte {
 	var b strings.Builder
 	domain := from.Address[strings.LastIndex(from.Address, "@")+1:]
+	boundary := "xn-" + randomID()
 	headers := [][2]string{
 		{"From", from.String()},
 		{"To", to.String()},
@@ -121,14 +125,26 @@ func BuildMIME(from, to *mail.Address, subject, body string) []byte {
 		{"Date", time.Now().UTC().Format(time.RFC1123Z)},
 		{"Message-ID", fmt.Sprintf("<%s@%s>", randomID(), domain)},
 		{"MIME-Version", "1.0"},
-		{"Content-Type", "text/plain; charset=UTF-8"},
-		{"Content-Transfer-Encoding", "8bit"},
+		{"Auto-Submitted", "auto-generated"},
+		{"X-Auto-Response-Suppress", "All"},
+		{"Content-Type", fmt.Sprintf("multipart/alternative; boundary=%q", boundary)},
 	}
 	for _, h := range headers {
 		fmt.Fprintf(&b, "%s: %s\r\n", h[0], h[1])
 	}
 	b.WriteString("\r\n")
-	b.WriteString(strings.ReplaceAll(body, "\n", "\r\n"))
+	part := func(contentType, text string) {
+		fmt.Fprintf(&b, "--%s\r\nContent-Type: %s; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", boundary, contentType)
+		var qp bytes.Buffer
+		w := quotedprintable.NewWriter(&qp)
+		_, _ = w.Write([]byte(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n")))
+		_ = w.Close()
+		b.Write(qp.Bytes())
+		b.WriteString("\r\n")
+	}
+	part("text/plain", body)
+	part("text/html", RenderHTML(subject, body))
+	fmt.Fprintf(&b, "--%s--\r\n", boundary)
 	return []byte(b.String())
 }
 

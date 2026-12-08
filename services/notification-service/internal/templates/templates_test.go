@@ -29,10 +29,10 @@ func TestInvoiceTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Subject != "New invoice INV-2026-000042" {
+	if out.Subject != "Yangi hisob-faktura INV-2026-000042 — 59 000 so'm" {
 		t.Errorf("subject = %q", out.Subject)
 	}
-	for _, want := range []string{"Hi Aziz", "59000.00 UZS", "2026-12-01"} {
+	for _, want := range []string{"Assalomu alaykum, Aziz!", "59 000 so'm", "2026-12-01"} {
 		if !strings.Contains(out.Email, want) {
 			t.Errorf("email body missing %q:\n%s", want, out.Email)
 		}
@@ -84,14 +84,14 @@ func TestTrialTemplates(t *testing.T) {
 	if !strings.HasPrefix(ended.Subject, "Sinov muddati tugadi") {
 		t.Errorf("subject = %q", ended.Subject)
 	}
-	for _, want := range []string{"xs3.xosting.net", "INV-2026-000050", "12000.00 UZS", "boshqa tarifni", "my.xosting.net"} {
+	for _, want := range []string{"xs3.xosting.net", "INV-2026-000050", "12 000 so'm", "boshqa tarifni", "my.xosting.net"} {
 		if !strings.Contains(ended.Email, want) || !strings.Contains(ended.Telegram, strings.Split(want, " ")[0]) {
 			t.Errorf("trial end message missing %q:\n%s\n%s", want, ended.Email, ended.Telegram)
 		}
 	}
 
 	unpaid, _ := reg.Render("subscription.suspended", Data{Payload: map[string]any{}})
-	if unpaid.Subject != "Service suspended due to non-payment" || strings.Contains(unpaid.Email, "Sinov") {
+	if unpaid.Subject != "Xizmat to'lanmagani sababli to'xtatildi" || strings.Contains(unpaid.Email, "Sinov") {
 		t.Errorf("an unpaid suspension must keep its own text: %+v", unpaid)
 	}
 }
@@ -118,6 +118,42 @@ func TestDomainTemplates(t *testing.T) {
 	for _, text := range []string{out.Email, out.Telegram} {
 		if strings.Contains(strings.ToLower(text), "registrar") {
 			t.Errorf("customer text must not mention the upstream registrar: %s", text)
+		}
+	}
+}
+
+func TestEmailCodeAndWelcomeTemplates(t *testing.T) {
+	reg, _ := NewRegistry()
+	code, err := reg.Render("user.email_verification_requested", Data{
+		Payload: map[string]any{"code": "048213", "valid_minutes": 15},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code.Subject != "048213 — xosting.net tasdiqlash kodi" {
+		t.Errorf("subject = %q", code.Subject)
+	}
+	for _, want := range []string{"hurmatli mijoz", "\n\n048213\n\n", "15 daqiqa", "hech kimga bermang"} {
+		if !strings.Contains(code.Email, want) {
+			t.Errorf("code email missing %q:\n%s", want, code.Email)
+		}
+	}
+	if code.Telegram != "" {
+		t.Error("the code must go by e-mail only (it proves the address)")
+	}
+	welcome, _ := reg.Render("user.email_verified", Data{FirstName: "Vali"})
+	if !strings.Contains(welcome.Email, "24 soat bepul") || reg.Supports("user.registered") {
+		t.Errorf("welcome is sent after confirmation, not on sign-up: %q", welcome.Email)
+	}
+}
+
+func TestMoneyFormat(t *testing.T) {
+	for in, want := range map[[2]string]string{
+		{"59000.00", "UZS"}: "59 000 so'm", {"1250000", "UZS"}: "1 250 000 so'm",
+		{"12.50", "USD"}: "12,5 USD", {"900.00", ""}: "900 so'm",
+	} {
+		if got := formatMoney(in[0], in[1]); got != want {
+			t.Errorf("formatMoney(%v) = %q, want %q", in, got, want)
 		}
 	}
 }

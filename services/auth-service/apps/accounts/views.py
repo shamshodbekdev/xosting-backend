@@ -1,5 +1,6 @@
 import logging
 
+from django.conf import settings
 from django.contrib.auth.models import update_last_login
 from django.db import transaction
 from django.utils.dateparse import parse_datetime
@@ -15,7 +16,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from apps.core.events import publish_event
 from apps.core.permissions import IsInternalService
 
-from . import session
+from . import session, verification
 from .models import User
 from .notices import announce_staff_login, registration_payload
 from .serializers import (
@@ -49,6 +50,7 @@ class RegisterView(generics.CreateAPIView):
         user = serializer.save()
         publish_event("user.registered", user_id=str(user.id), payload=registration_payload(user))
         logger.info("user registered", extra={"user_id": str(user.id)})
+        transaction.on_commit(lambda: _send_first_code(user))
 
         client = session.client_from_request(request)
         if client is not None and client.allowed_roles is None:
@@ -68,6 +70,82 @@ class RegisterView(generics.CreateAPIView):
             {"user": UserSerializer(user).data, "tokens": issue_tokens(user)},
             status=status.HTTP_201_CREATED,
         )
+
+
+def _send_first_code(user: User) -> None:
+    try:
+        verification.send_code(user)
+    except Exception:  # the customer can ask again from the page
+        logger.exception("first email code not sent", extra={"user_id": str(user.id)})
+
+
+def _verification_error(exc: verification.VerificationError) -> Response:
+    code = status.HTTP_429_TOO_MANY_REQUESTS if exc.code in ("too_soon", "too_many") else 400
+    if exc.code == "already_verified":
+        code = status.HTTP_409_CONFLICT
+    response = Response(
+        {"error": {"code": exc.code, "message": exc.message, "details": exc.extra or None}},
+        status=code,
+    )
+    if "retry_after" in exc.extra:
+        response["Retry-After"] = str(exc.extra["retry_after"])
+    return response
+
+
+class EmailCodeSendView(APIView):
+    """E-mail a new 6-digit confirmation code to the signed-in user's address."""
+
+    throttle_scope = "email_code"
+
+    @extend_schema(request=None, responses={202: None})
+    def post(self, request) -> Response:
+        try:
+            verification.send_code(request.user)
+        except verification.VerificationError as exc:
+            return _verification_error(exc)
+        return Response(
+            {
+                "sent_to": request.user.email,
+                "valid_minutes": settings.EMAIL_CODE_TTL_MINUTES,
+                "resend_in": settings.EMAIL_CODE_RESEND_SECONDS,
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @extend_schema(responses={200: None})
+    def get(self, request) -> Response:
+        """Whether the address is confirmed and when a new code may be asked for."""
+        return Response(
+            {
+                "email": request.user.email,
+                "email_verified": request.user.email_verified,
+                "resend_in": verification.resend_in(request.user),
+            }
+        )
+
+
+class EmailVerifyView(APIView):
+    """Confirm the address with the code. Browser clients get a fresh session whose
+    token says ``email_verified``; API clients get a new token pair."""
+
+    throttle_scope = "email_code"
+
+    @extend_schema(request=None, responses={200: UserSerializer})
+    def post(self, request) -> Response:
+        try:
+            user = verification.confirm(request.user, request.data.get("code", ""))
+        except verification.VerificationError as exc:
+            return _verification_error(exc)
+        client = session.client_from_request(request)
+        if client is not None:
+            remember = session.wants_remember(request)
+            refresh = issue_refresh(user, remember=remember)
+            response = Response(
+                {"user": UserSerializer(user).data, "access": str(refresh.access_token)}
+            )
+            session.set_refresh_cookie(response, client, str(refresh), remember=remember)
+            return response
+        return Response({"user": UserSerializer(user).data, "tokens": issue_tokens(user)})
 
 
 class LoginView(TokenObtainPairView):
@@ -214,7 +292,6 @@ class PasswordResetRequestView(APIView):
 
     @extend_schema(request=PasswordResetRequestSerializer, responses={204: None})
     def post(self, request) -> Response:
-        from django.conf import settings
         from django.contrib.auth.tokens import default_token_generator
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
@@ -250,7 +327,9 @@ class PasswordResetConfirmView(APIView):
         serializer.is_valid(raise_exception=True)
         user: User = serializer.validated_data["user"]
         user.set_password(serializer.validated_data["new_password"])  # also voids the link
-        user.save(update_fields=["password", "updated_at"])
+        # the link came by e-mail, so opening it proves the address is the customer's
+        user.email_verified = True
+        user.save(update_fields=["password", "email_verified", "updated_at"])
         revoke_sessions(user)
         publish_event("user.password_changed", user_id=str(user.id), payload={"email": user.email})
         logger.info("password reset", extra={"user_id": str(user.id)})

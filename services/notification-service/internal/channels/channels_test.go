@@ -53,10 +53,35 @@ func TestBuildMIMEEncodesUnicodeSubject(t *testing.T) {
 
 	for _, want := range []string{
 		"Subject: =?utf-8?q?", "Content-Type: text/plain; charset=UTF-8\r\n", "\r\n\r\nline1\r\nline2",
-		"Message-ID: <", "@xosting.net>",
+		"Message-ID: <", "@xosting.net>", "multipart/alternative", "Content-Type: text/html; charset=UTF-8",
+		"Content-Transfer-Encoding: quoted-printable", "Auto-Submitted: auto-generated",
 	} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("MIME output missing %q:\n%s", want, raw)
+		}
+	}
+}
+
+func TestRenderHTMLShowsTheCodeLargeAndLinksURLs(t *testing.T) {
+	out := RenderHTML("123456 — kod", "Salom <b>Ali</b>!\n\n123456\n\nKabinet: https://my.xosting.net/dashboard.")
+	for _, want := range []string{
+		"letter-spacing:8px\">123456</span>",
+		`<a href="https://my.xosting.net/dashboard"`,
+		"Salom &lt;b&gt;Ali&lt;/b&gt;!",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("HTML missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestLongLinesStayWithinSMTPLimits(t *testing.T) {
+	from := &mail.Address{Address: "no-reply@xosting.net"}
+	to := &mail.Address{Address: "ali@example.com"}
+	raw := string(BuildMIME(from, to, "s", strings.Repeat("uzun-matn ", 300)))
+	for _, line := range strings.Split(raw, "\r\n") {
+		if len(line) > 998 {
+			t.Fatalf("line of %d bytes", len(line))
 		}
 	}
 }

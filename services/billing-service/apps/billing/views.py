@@ -158,8 +158,10 @@ class SubscriptionViewSet(
         (and ``billing_cycle``, the period billed when the trial ends).
         """
         user_id = str(request.user.id)
+        # the e-mail must be confirmed: one free trial per real person, not per address typed
+        verified = bool(getattr(request.user, "token", {}).get("email_verified", False))
         if request.method == "GET":
-            eligible, reason = services.trial_status(user_id)
+            eligible, reason = services.trial_status(user_id, email_verified=verified)
             return Response(
                 {
                     "eligible": eligible,
@@ -177,6 +179,7 @@ class SubscriptionViewSet(
                 data["plan_code"],
                 period_months=BILLING_CYCLES[cycle] if cycle else None,
                 resource_ref=data["resource_ref"],
+                email_verified=verified,
             )
         except services.TrialNotAvailable as exc:
             error = Conflict(f"The free trial is not available ({exc}).")

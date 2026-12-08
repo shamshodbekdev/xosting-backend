@@ -73,6 +73,11 @@ AUTH_USER_MODEL = "accounts.User"
 # Password reset: the emailed link is valid for one hour and points at the auth app.
 PASSWORD_RESET_TIMEOUT = env_int("PASSWORD_RESET_TIMEOUT", 3600)
 PASSWORD_RESET_URL = env("PASSWORD_RESET_URL", "https://auth.xosting.net/reset-password")
+# E-mail confirmation codes
+EMAIL_CODE_TTL_MINUTES = env_int("EMAIL_CODE_TTL_MINUTES", 15)
+EMAIL_CODE_RESEND_SECONDS = env_int("EMAIL_CODE_RESEND_SECONDS", 60)
+EMAIL_CODE_MAX_ATTEMPTS = env_int("EMAIL_CODE_MAX_ATTEMPTS", 5)
+EMAIL_CODE_DAILY_LIMIT = env_int("EMAIL_CODE_DAILY_LIMIT", 10)
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -121,6 +126,7 @@ REST_FRAMEWORK = {
         "refresh": env("THROTTLE_REFRESH", "120/min"),
         "register": env("THROTTLE_REGISTER", "5/min"),
         "password": env("THROTTLE_PASSWORD", "5/min"),
+        "email_code": env("THROTTLE_EMAIL_CODE", "20/min"),
         "analytics": env("THROTTLE_ANALYTICS", "120/min"),
     },
     "EXCEPTION_HANDLER": "apps.core.exceptions.exception_handler",

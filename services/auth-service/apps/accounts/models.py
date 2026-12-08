@@ -82,3 +82,27 @@ class User(AbstractBaseUser, PermissionsMixin):
     @property
     def full_name(self) -> str:
         return f"{self.first_name} {self.last_name}".strip()
+
+
+class EmailCode(models.Model):
+    """A 6-digit code sent to confirm that the account's e-mail belongs to its owner.
+
+    Only a keyed hash is stored. The newest unused code is the valid one; it expires
+    after ``EMAIL_CODE_TTL_MINUTES`` and after ``EMAIL_CODE_MAX_ATTEMPTS`` wrong guesses.
+    """
+
+    # DB_CASCADE: the database itself drops the codes with the user (raw SQL clean-ups too)
+    user = models.ForeignKey(User, on_delete=models.DB_CASCADE, related_name="email_codes")
+    email = models.EmailField(help_text="Address the code was sent to.")
+    code_hash = models.CharField(max_length=128, help_text="salt$hmac-sha256")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "created_at"])]
+
+    def __str__(self) -> str:
+        return f"code for {self.email} ({self.created_at:%Y-%m-%d %H:%M})"

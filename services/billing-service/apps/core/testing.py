@@ -21,7 +21,7 @@ def fake_redis(monkeypatch):
     return client
 
 
-def make_token(user_id: str, role: str = "customer") -> str:
+def make_token(user_id: str, role: str = "customer", *, email_verified: bool = True) -> str:
     now = datetime.now(UTC)
     claims = {
         "sub": user_id,
@@ -34,6 +34,7 @@ def make_token(user_id: str, role: str = "customer") -> str:
         "role": role,
         "is_staff": role in ("staff", "admin"),
         "email": f"{user_id[:8]}@example.com",
+        "email_verified": email_verified,
     }
     return jwt.encode(claims, settings.SIMPLE_JWT["SIGNING_KEY"], algorithm="HS256")
 

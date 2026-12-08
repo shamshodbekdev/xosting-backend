@@ -118,6 +118,7 @@ class XostingTokenObtainPairSerializer(TokenObtainPairSerializer):
         token["email"] = user.email
         token["role"] = user.role
         token["is_staff"] = user.role in ("staff", "admin")
+        token["email_verified"] = bool(user.email_verified)
         return token
 
 

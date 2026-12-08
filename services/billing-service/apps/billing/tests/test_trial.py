@@ -195,3 +195,16 @@ def test_trial_bills_the_chosen_cycle_when_it_ends(customer_id, plan, fake_redis
     services.end_trials(now=timezone.now() + timedelta(hours=25))
     invoice = Invoice.objects.get(subscription=sub)
     assert invoice.total == plan.price_for(12)
+
+
+def test_trial_needs_a_confirmed_email(plan, customer_id):
+    from rest_framework.test import APIClient
+
+    from apps.core.testing import make_token
+
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token(customer_id, email_verified=False)}")
+    assert client.get(TRIAL_URL).json()["reason"] == "verify"
+    r = client.post(TRIAL_URL, {"plan_code": "hosting-start"}, format="json")
+    assert r.status_code == 409 and "verify" in r.content.decode()
+    assert not Subscription.objects.exists()

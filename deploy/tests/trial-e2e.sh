@@ -54,6 +54,7 @@ cleanup() {
       delete from billing_wallet where user_id='$USER_ID';
       commit;" > /dev/null
     sql auth_db "begin;
+      delete from accounts_emailcode where user_id='$USER_ID';
       delete from token_blacklist_blacklistedtoken where token_id in
         (select id from token_blacklist_outstandingtoken where user_id='$USER_ID');
       delete from token_blacklist_outstandingtoken where user_id='$USER_ID';
@@ -82,6 +83,8 @@ code=$(curl -sS -o "$WORK/body" -w '%{http_code}' -X POST "$API/api/v1/auth/regi
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"first_name\":\"E2E\",\"last_name\":\"Trial\",\"client\":\"customer\"}")
 check "customer registers" 201 "$code"
 USER_ID=$(json '.user.id // .id // empty')
+# the trial needs a confirmed e-mail (deploy/tests/verify-e2e.sh tests the code itself)
+sql auth_db "update accounts_user set email_verified=true where id='$USER_ID'" > /dev/null
 code=$(req POST /api/v1/auth/token -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"client\":\"customer\"}")
 check "customer signs in" 200 "$code"

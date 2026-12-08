@@ -158,6 +158,10 @@ const email = (n) => `${E.PREFIX}-${n}@example.com`;
 
   await step('sign up opens the dashboard', async () => {
     await signUp(p, email('a'));
+    // a new account first lands on the e-mail code page; "later" goes on to the dashboard
+    await p.waitForURL(/\/verify-email/, { timeout: 20000 });
+    await p.getByText('Emailingizni tasdiqlang').first().waitFor({ timeout: 15000 });
+    await p.getByRole('button', { name: 'Keyinroq tasdiqlash' }).click();
     await waitMy(p);
     await p.getByText('Xush kelibsiz').first().waitFor({ timeout: 20000 });
     check('sign up opens the dashboard', onMy(p), p.url());

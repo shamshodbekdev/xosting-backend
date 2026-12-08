@@ -45,54 +45,70 @@ type Rendered struct {
 	Telegram string
 }
 
-const signature = "\n\n— xosting.net team\nhttps://xosting.net"
+const signature = "\n\nHurmat bilan,\nxosting.net jamoasi\nhttps://xosting.net · Yordam: https://my.xosting.net/dashboard/support"
 
 var specs = map[string]Spec{
-	"user.registered": {
-		Subject: "Welcome to xosting.net",
-		Email: "Hi {{name .}},\n\nyour xosting.net account is ready. You can now order hosting, " +
-			"register domains and open support tickets from your dashboard." + signature,
+	"user.email_verification_requested": {
+		Subject: "{{p . \"code\"}} — xosting.net tasdiqlash kodi",
+		Email: "Assalomu alaykum, {{name .}}!\n\nxosting.net hisobingizdagi email manzilni tasdiqlash kodi:\n\n" +
+			"{{p . \"code\"}}\n\n" +
+			"Kodni ro'yxatdan o'tish sahifasiga yoki shaxsiy kabinetga kiriting. U {{p . \"valid_minutes\"}} daqiqa amal qiladi.\n\n" +
+			"xosting.net xodimlari bu kodni hech qachon so'ramaydi — uni hech kimga bermang. " +
+			"Agar xosting.net'da ro'yxatdan o'tmagan bo'lsangiz, xatni e'tiborsiz qoldiring." + signature,
+	},
+	"user.email_verified": {
+		Subject: "xosting.net'ga xush kelibsiz!",
+		Email: "Assalomu alaykum, {{name .}}!\n\nEmail manzilingiz tasdiqlandi — hisobingiz to'liq tayyor.\n\n" +
+			"Nimadan boshlash mumkin:\n" +
+			"• Birinchi hostingingizni 24 soat bepul sinab ko'ring: https://my.xosting.net/dashboard/plans\n" +
+			"• Domen tanlang va ro'yxatdan o'tkazing: https://my.xosting.net/dashboard/domains\n" +
+			"• Qo'llanmalar (sayt ochish, PHP, Python, pochta): https://docs.xosting.net\n\n" +
+			"Savol bo'lsa, kabinetdagi \"Yordam\" bo'limi orqali yozing — tez javob beramiz." + signature,
 	},
 	"user.password_changed": {
-		Subject: "Your password was changed",
-		Email: "Hi {{name .}},\n\nthe password of your xosting.net account was just changed and all " +
-			"other sessions were signed out. If this was not you, contact support immediately." + signature,
-		Telegram: "🔐 Your xosting.net password was changed. Not you? Contact support immediately.",
+		Subject: "Parolingiz o'zgartirildi",
+		Email: "Assalomu alaykum, {{name .}}!\n\nxosting.net hisobingiz paroli hozirgina o'zgartirildi va boshqa barcha qurilmalardagi seanslar yopildi.\n\n" +
+			"Agar buni siz qilmagan bo'lsangiz, darhol parolni tiklang: https://auth.xosting.net/forgot-password " +
+			"va bizga kabinetdagi \"Yordam\" bo'limi orqali yozing." + signature,
+		Telegram: "🔐 xosting.net parolingiz o'zgartirildi. Bu siz bo'lmasangiz, darhol parolni tiklang va yordamga yozing.",
 	},
 	"user.password_reset_requested": {
-		Subject: "Parolni tiklash / Reset your password",
+		Subject: "xosting.net: parolni tiklash",
 		Email: "Assalomu alaykum, {{name .}}!\n\nxosting.net hisobingiz parolini tiklash so'raldi. Yangi parol " +
 			"o'rnatish uchun havolani oching ({{p . \"valid_minutes\"}} daqiqa amal qiladi):\n\n{{p . \"reset_url\"}}\n\n" +
-			"Agar buni siz so'ramagan bo'lsangiz, xatni e'tiborsiz qoldiring — parolingiz o'zgarmaydi.\n\n---\n\n" +
-			"Hi {{name .}},\n\nsomeone asked to reset the password of your xosting.net account. Open the link " +
-			"above within {{p . \"valid_minutes\"}} minutes to set a new one. If it was not you, ignore this email." + signature,
+			"Agar buni siz so'ramagan bo'lsangiz, xatni e'tiborsiz qoldiring — parolingiz o'zgarmaydi." + signature,
 	},
 	"invoice.created": {
-		Subject:  "New invoice {{p . \"number\"}}",
-		Email:    "Hi {{name .}},\n\ninvoice {{p . \"number\"}} for {{money .}} has been issued and is due on {{date (p . \"due_at\")}}." + signature,
-		Telegram: "🧾 Invoice {{p . \"number\"}}: {{money .}}, due {{date (p . \"due_at\")}}.",
+		Subject: "Yangi hisob-faktura {{p . \"number\"}} — {{money .}}",
+		Email: "Assalomu alaykum, {{name .}}!\n\n{{p . \"number\"}} raqamli hisob-faktura yozildi.\n\n" +
+			"Summa: {{money .}}\nTo'lov muddati: {{date (p . \"due_at\")}}\n\n" +
+			"To'lash: https://my.xosting.net/dashboard/billing (bank kartasi yoki balans orqali)." + signature,
+		Telegram: "🧾 Hisob-faktura {{p . \"number\"}}: {{money .}}, muddati {{date (p . \"due_at\")}}. To'lash: https://my.xosting.net/dashboard/billing",
 	},
 	"invoice.paid": {
-		Subject:  "Payment received — {{p . \"number\"}}",
-		Email:    "Hi {{name .}},\n\nwe received your payment of {{money .}} for invoice {{p . \"number\"}}. Thank you!" + signature,
-		Telegram: "✅ Payment received for invoice {{p . \"number\"}} ({{money .}}). Thank you!",
+		Subject: "To'lov qabul qilindi — {{p . \"number\"}}",
+		Email: "Assalomu alaykum, {{name .}}!\n\n{{p . \"number\"}} hisob-fakturasi bo'yicha {{money .}} to'lovingiz qabul qilindi. Rahmat!\n\n" +
+			"To'lovlar tarixi: https://my.xosting.net/dashboard/billing" + signature,
+		Telegram: "✅ {{p . \"number\"}} hisob-fakturasi to'landi ({{money .}}). Rahmat!",
 	},
 	"invoice.overdue": {
-		Subject:  "Invoice {{p . \"number\"}} is overdue",
-		Email:    "Hi {{name .}},\n\ninvoice {{p . \"number\"}} ({{money .}}) is overdue. Please pay it to avoid service suspension." + signature,
-		Telegram: "⚠️ Invoice {{p . \"number\"}} ({{money .}}) is overdue. Pay now to avoid suspension.",
+		Subject: "{{p . \"number\"}} hisob-fakturasi muddati o'tdi",
+		Email: "Assalomu alaykum, {{name .}}!\n\n{{p . \"number\"}} hisob-fakturasi ({{money .}}) muddatida to'lanmadi. " +
+			"Xizmat to'xtatilmasligi uchun uni imkon qadar tezroq to'lang: https://my.xosting.net/dashboard/billing" + signature,
+		Telegram: "⚠️ {{p . \"number\"}} hisob-fakturasi ({{money .}}) muddati o'tdi. Xizmat to'xtatilmasligi uchun to'lang: https://my.xosting.net/dashboard/billing",
 	},
 	"subscription.suspended": {
-		Subject: "{{if trial .}}Sinov muddati tugadi — hosting to'xtatildi{{else}}Service suspended due to non-payment{{end}}",
+		Subject: "{{if trial .}}Sinov muddati tugadi — hosting to'xtatildi{{else}}Xizmat to'lanmagani sababli to'xtatildi{{end}}",
 		Email: "{{if trial .}}Assalomu alaykum, {{name .}}!\n\n" +
 			"{{p . \"plan_name\"}} tarifidagi bepul sinov muddatingiz tugadi va hosting ({{p . \"resource_ref\"}}) to'xtatildi. Fayllaringiz va bazalaringiz saqlanib turibdi.\n\n" +
 			"Davom ettirish uchun:\n" +
 			"1) {{p . \"number\"}} hisob-fakturasini ({{money .}}) to'lang — hosting shu zahoti qayta yoqiladi va to'lov kunidan boshlab 1 oy ishlaydi;\n" +
 			"2) yoki shaxsiy kabinetda boshqa tarifni tanlang.\n\n" +
 			"Kabinet: https://my.xosting.net\nQo'llanmalar: https://docs.xosting.net{{else}}" +
-			"Hi {{name .}},\n\none of your services was suspended because an invoice remained unpaid. Pay the outstanding invoice to restore it automatically.{{end}}" + signature,
+			"Assalomu alaykum, {{name .}}!\n\nHisob-faktura to'lanmagani sababli xizmatlaringizdan biri to'xtatildi. Fayllaringiz saqlanib turibdi. " +
+			"Hisob-fakturani to'lashingiz bilan xizmat avtomatik qayta yoqiladi: https://my.xosting.net/dashboard/billing{{end}}" + signature,
 		Telegram: "{{if trial .}}⏰ Sinov muddati tugadi: {{p . \"resource_ref\"}} hostingi to'xtatildi. Davom ettirish uchun {{p . \"number\"}} hisob-fakturasini ({{money .}}) to'lang yoki kabinetda boshqa tarifni tanlang: https://my.xosting.net" +
-			"{{else}}⛔ A service was suspended due to an unpaid invoice. Pay it to restore service.{{end}}",
+			"{{else}}⛔ Hisob-faktura to'lanmagani sababli xizmat to'xtatildi. To'lasangiz, avtomatik qayta yoqiladi: https://my.xosting.net/dashboard/billing{{end}}",
 	},
 	"subscription.trial_started": {
 		Subject: "{{p . \"plan_name\"}} tarifi: {{p . \"hours\"}} soatlik bepul sinov",
@@ -103,11 +119,12 @@ var specs = map[string]Spec{
 		Telegram: "🎁 {{p . \"plan_name\"}} tarifida {{p . \"hours\"}} soatlik bepul sinov hostingi berildi. Tugash vaqti: {{datetime (p . \"trial_ends_at\")}}.",
 	},
 	"hosting.account.provisioned": {
-		Subject: "Your hosting for {{p . \"domain\"}} is ready",
-		Email: "Hi {{name .}},\n\nhosting for {{p . \"domain\"}} is active.\n\n" +
-			"Control panel: {{p . \"panel_url\"}}\nUsername: {{p . \"panel_username\"}}\nServer: {{p . \"server\"}}\n\n" +
-			"Use the password shown when the account was created, or reset it from your dashboard." + signature,
-		Telegram: "🚀 Hosting for {{p . \"domain\"}} is ready. Panel: {{p . \"panel_url\"}} (user {{p . \"panel_username\"}}).",
+		Subject: "Hostingingiz tayyor: {{p . \"domain\"}}",
+		Email: "Assalomu alaykum, {{name .}}!\n\n{{p . \"domain\"}} uchun hosting ishga tushdi.\n\n" +
+			"Boshqaruv paneli: {{p . \"panel_url\"}}\nLogin: {{p . \"panel_username\"}}\nServer: {{p . \"server\"}}\n\n" +
+			"Panelga kabinetdagi \"Xizmatlarim\" bo'limidan bir tugma bilan kirishingiz mumkin: https://my.xosting.net/dashboard/services\n" +
+			"Saytni joylash bo'yicha qo'llanma: https://docs.xosting.net" + signature,
+		Telegram: "🚀 {{p . \"domain\"}} hostingi tayyor. Panel: {{p . \"panel_url\"}} (login {{p . \"panel_username\"}}).",
 	},
 	"domain.registered": {
 		Subject: "{{p . \"domain\"}} domeningiz ro'yxatdan o'tdi",
@@ -138,9 +155,10 @@ var specs = map[string]Spec{
 		Telegram: "📝 Domen buyurtmasi ({{p . \"action\"}}): {{p . \"domain\"}}, {{p . \"years\"}} yil, {{p . \"amount\"}} {{p . \"currency\"}} (to'lov kutilmoqda).",
 	},
 	"support.ticket.replied": {
-		Subject:  "New reply on your ticket: {{p . \"subject\"}}",
-		Email:    "Hi {{name .}},\n\nour support team replied to \"{{p . \"subject\"}}\":\n\n{{p . \"preview\"}}\n\nOpen your dashboard to continue the conversation." + signature,
-		Telegram: "💬 Support replied to \"{{p . \"subject\"}}\":\n{{p . \"preview\"}}",
+		Subject: "Murojaatingizga javob: {{p . \"subject\"}}",
+		Email: "Assalomu alaykum, {{name .}}!\n\nYordam xizmati \"{{p . \"subject\"}}\" murojaatingizga javob yozdi:\n\n{{p . \"preview\"}}\n\n" +
+			"Suhbatni davom ettirish: https://my.xosting.net/dashboard/support" + signature,
+		Telegram: "💬 Yordam xizmati \"{{p . \"subject\"}}\" murojaatingizga javob berdi:\n{{p . \"preview\"}}",
 	},
 	"support.ticket.created": {
 		Audience: Staff,
@@ -163,12 +181,12 @@ var funcs = template.FuncMap{
 		if d.FirstName != "" {
 			return d.FirstName
 		}
-		return "there"
+		return "hurmatli mijoz"
 	},
 	"money": func(d Data) string {
 		amount, _ := d.Payload["total"].(string)
 		currency, _ := d.Payload["currency"].(string)
-		return strings.TrimSpace(amount + " " + currency)
+		return formatMoney(amount, currency)
 	},
 	"trial": func(d Data) bool {
 		return d.Payload["reason"] == "trial_ended"
@@ -250,4 +268,34 @@ func (r *Registry) Render(eventType string, data Data) (Rendered, error) {
 	out.Email = exec(c.email)
 	out.Telegram = exec(c.telegram)
 	return out, err
+}
+
+// formatMoney writes "59000.00", "UZS" as "59 000 so'm" (other currencies keep their code).
+func formatMoney(amount, currency string) string {
+	whole, frac, _ := strings.Cut(strings.TrimSpace(amount), ".")
+	if strings.Trim(frac, "0") != "" {
+		whole = whole + "," + strings.TrimRight(frac, "0")
+	}
+	var out []byte
+	digits := strings.TrimPrefix(whole, "-")
+	intPart, rest, _ := strings.Cut(digits, ",")
+	for i := range len(intPart) {
+		if i > 0 && (len(intPart)-i)%3 == 0 {
+			out = append(out, ' ')
+		}
+		out = append(out, intPart[i])
+	}
+	text := string(out)
+	if rest != "" {
+		text += "," + rest
+	}
+	if strings.HasPrefix(whole, "-") {
+		text = "-" + text
+	}
+	switch strings.ToUpper(currency) {
+	case "UZS", "":
+		return strings.TrimSpace(text + " so'm")
+	default:
+		return text + " " + currency
+	}
 }

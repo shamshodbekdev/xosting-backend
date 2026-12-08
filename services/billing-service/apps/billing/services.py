@@ -387,11 +387,12 @@ def grant_trial(
     return subscription
 
 
-def trial_status(user_id: str) -> tuple[bool, str]:
+def trial_status(user_id: str, *, email_verified: bool = True) -> tuple[bool, str]:
     """Can this customer start the free trial themselves? (eligible, reason code)
 
     Reasons: ``ok``, ``off`` (disabled), ``used`` (this account already had a trial),
-    ``customer`` (already has or had hosting), ``busy`` (today's limit reached).
+    ``customer`` (already has or had hosting), ``busy`` (today's limit reached),
+    ``verify`` (the e-mail address must be confirmed first).
     """
     if settings.TRIAL_SELF_SERVICE_HOURS <= 0:
         return False, "off"
@@ -408,17 +409,24 @@ def trial_status(user_id: str) -> tuple[bool, str]:
     started = Subscription.objects.filter(is_trial=True, created_at__gte=since).count()
     if started >= settings.TRIAL_DAILY_LIMIT:
         return False, "busy"
+    if not email_verified:
+        return False, "verify"
     return True, "ok"
 
 
 @transaction.atomic
 def start_trial(
-    user_id: str, plan: Plan, *, period_months: int | None = None, resource_ref: str = ""
+    user_id: str,
+    plan: Plan,
+    *,
+    period_months: int | None = None,
+    resource_ref: str = "",
+    email_verified: bool = True,
 ) -> Subscription:
     """The customer's own free trial of a hosting plan (first hosting order only)."""
     # serialise trial starts of one customer (double clicks, two tabs)
     list(Subscription.objects.select_for_update().filter(user_id=user_id))
-    eligible, reason = trial_status(user_id)
+    eligible, reason = trial_status(user_id, email_verified=email_verified)
     if not eligible:
         raise TrialNotAvailable(reason)
     # an unpaid order of the same plan is replaced by the trial

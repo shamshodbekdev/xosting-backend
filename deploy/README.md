@@ -747,6 +747,42 @@ customer who never had hosting or a trial. It starts the same trial as above, fr
 * Test: `deploy/tests/trial-e2e.sh` (18 checks, browser + panel + the end of the trial;
   deletes everything it creates).
 
+## E-mail: delivery and address confirmation
+
+The platform's e-mails (codes, invoices, password reset, hosting ready) go from
+`no-reply@xosting.net` through exim on this server (`SMTP_*` in `.env`). Exim signs them with
+DKIM (`/etc/exim/ssl/xosting.net.private`, selector `dkim`). Gmail, Yandex and Mail.ru accept
+them only when the public DNS of xosting.net has these records:
+
+| Type | Name | Value |
+|---|---|---|
+| TXT | `@` | `v=spf1 ip4:82.23.250.213 mx ~all` |
+| TXT | `dkim._domainkey` | `v=DKIM1; k=rsa; s=email; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs9BztskpYKIHxpggW7ajmCZ7NMXCy/vgJMJIn+c0I7Op5CKAh/dRC2nqxrE4SN/Jnnj6Nbecca7Y6g+oBs1qHHBOZ5VUyb5camKI8bL5RHxDBFqMPpitl5QaOKSglCY6xCQNITdy841A/2utzQ+YRejD44Jrpsc6IdpoWKA10n8BcYrgousOlhuCcm1AHavMLtg42Tj2/8T7jCoClOXm8oCACKfExcYKgMXjSpROLfAlNU86YgiSGKL3aZJ24nzh9NfPsgpvjD48MM/YxQab1APQtJCpR3n0vd1NtMckSIRV37anPtpmnLsK5QeBozFnB43Q/gdKrA5HkzDTeq7/BwIDAQAB` |
+| TXT | `_dmarc` | `v=DMARC1; p=none; rua=mailto:admin@xosting.net; adkim=r; aspf=r` |
+| MX | `@` | `isp.xosting.net` (priority 10) |
+| PTR | `82.23.250.213` | `isp.xosting.net` (set at the server provider, not in DNS) |
+
+`deploy/tests/mail-dns-check.sh` checks them all (with Cloudflare and Google resolvers).
+After a week of clean reports, DMARC can go to `p=quarantine`.
+
+**Confirming the address.** Sign-up e-mails a 6-digit code and opens
+auth.xosting.net/verify-email:
+- the code is valid for 15 minutes and allows 5 wrong tries;
+- a new code can be asked for after 60 s, up to 10 a day;
+- only a salted HMAC of the code is stored.
+
+These limits are set in `.env` with `EMAIL_CODE_*`.
+
+The confirmed state:
+- is stored in `email_verified` and is a claim of the JWT;
+- is also set by a completed password reset.
+
+Unconfirmed customers see a reminder in my.xosting.net. The free hosting trial needs a
+confirmed address (`reason: verify`).
+
+`deploy/tests/verify-e2e.sh` (11 checks) signs up with the local mailbox
+`no-reply@xosting.net`. It reads the real e-mail from its Maildir, confirms, and cleans up.
+
 ## docs.xosting.net (customer guides)
 
 Public guides in Uzbek, readable without signing in: getting started, payments, domains and

@@ -16,6 +16,8 @@ urlpatterns = [
     path("token/verify", TokenVerifyView.as_view(), name="token-verify"),
     path("logout", views.LogoutView.as_view(), name="logout"),
     path("me", views.MeView.as_view(), name="me"),
+    path("email/code", views.EmailCodeSendView.as_view(), name="email-code"),
+    path("email/verify", views.EmailVerifyView.as_view(), name="email-verify"),
     path("password/change", views.ChangePasswordView.as_view(), name="password-change"),
     path("password/reset", views.PasswordResetRequestView.as_view(), name="password-reset"),
     path(

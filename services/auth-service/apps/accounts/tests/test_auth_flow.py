@@ -28,8 +28,10 @@ def test_register_creates_user_returns_tokens_and_publishes_event(api_client, fa
     assert User.objects.filter(email="new.user@example.com").exists()
 
     entries = fake_redis.xrange(settings.EVENTS_STREAM)
-    assert len(entries) == 1
-    assert entries[0][1][b"type"] == b"user.registered"
+    assert [e[1][b"type"] for e in entries] == [
+        b"user.registered",
+        b"user.email_verification_requested",  # the confirmation code goes out at once
+    ]
 
 
 def test_register_rejects_duplicate_email_and_weak_password(api_client, user):
