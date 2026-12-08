@@ -147,6 +147,50 @@ class SubscriptionViewSet(
         )
 
     @extend_schema(
+        request=SubscribeSerializer,
+        responses=OpenApiResponse(description="GET: eligible, hours, reason. POST: subscription"),
+    )
+    @action(detail=False, methods=["get", "post"], url_path="trial")
+    def trial(self, request) -> Response:
+        """The free trial of the first hosting order (one per account).
+
+        GET says whether this customer can start it; POST starts it for ``plan_code``
+        (and ``billing_cycle``, the period billed when the trial ends).
+        """
+        user_id = str(request.user.id)
+        if request.method == "GET":
+            eligible, reason = services.trial_status(user_id)
+            return Response(
+                {
+                    "eligible": eligible,
+                    "reason": reason,
+                    "hours": settings.TRIAL_SELF_SERVICE_HOURS,
+                }
+            )
+        serializer = SubscribeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        cycle = data.get("billing_cycle")
+        try:
+            subscription = services.start_trial(
+                user_id,
+                data["plan_code"],
+                period_months=BILLING_CYCLES[cycle] if cycle else None,
+                resource_ref=data["resource_ref"],
+            )
+        except services.TrialNotAvailable as exc:
+            error = Conflict(f"The free trial is not available ({exc}).")
+            error.detail = {"detail": error.detail, "reason": str(exc)}
+            raise error from exc
+        except services.BillingError as exc:
+            raise Conflict(str(exc)) from exc
+        subscription = self.get_queryset().get(pk=subscription.pk)
+        return Response(
+            {"subscription": SubscriptionSerializer(subscription).data},
+            status=status.HTTP_201_CREATED,
+        )
+
+    @extend_schema(
         parameters=[OpenApiParameter("plan_code", str, required=True)],
         request=None,
         responses=OpenApiResponse(description="Quote: direction, amount, fits, problems"),

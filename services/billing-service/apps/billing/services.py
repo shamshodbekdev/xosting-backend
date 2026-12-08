@@ -317,8 +317,19 @@ def end_subscription(subscription_id: str, *, reason: str) -> Subscription | Non
 TRIAL_MAX_DAYS = 30
 
 
+class TrialNotAvailable(BillingError):
+    """``str(exc)`` is the reason code of :func:`trial_status`."""
+
+
 @transaction.atomic
-def grant_trial(user_id: str, plan: Plan, *, hours: int, resource_ref: str = "") -> Subscription:
+def grant_trial(
+    user_id: str,
+    plan: Plan,
+    *,
+    hours: int,
+    resource_ref: str = "",
+    period_months: int | None = None,
+) -> Subscription:
     """Give a customer the service for ``hours`` without paying (staff decision).
 
     No invoice is issued for the trial. The service is provisioned as for a paid order
@@ -332,11 +343,14 @@ def grant_trial(user_id: str, plan: Plan, *, hours: int, resource_ref: str = "")
         raise BillingError(f"A trial lasts 1 to {TRIAL_MAX_DAYS * 24} hours.")
     if Subscription.objects.filter(user_id=user_id, is_trial=True).exists():
         raise BillingError("This customer already has a trial.")
+    months = period_months or plan.period_months
+    if months not in plan.billing_periods:
+        raise BillingError(f"This plan cannot be billed every {months} month(s).")
     now = timezone.now()
     subscription = Subscription.objects.create(
         user_id=user_id,
         plan=plan,
-        period_months=plan.period_months,
+        period_months=months,
         resource_ref=resource_ref,
         status=Subscription.Status.ACTIVE,
         is_trial=True,
@@ -371,6 +385,56 @@ def grant_trial(user_id: str, plan: Plan, *, hours: int, resource_ref: str = "")
         extra={"subscription_id": str(subscription.id), "plan": plan.code, "hours": hours},
     )
     return subscription
+
+
+def trial_status(user_id: str) -> tuple[bool, str]:
+    """Can this customer start the free trial themselves? (eligible, reason code)
+
+    Reasons: ``ok``, ``off`` (disabled), ``used`` (this account already had a trial),
+    ``customer`` (already has or had hosting), ``busy`` (today's limit reached).
+    """
+    if settings.TRIAL_SELF_SERVICE_HOURS <= 0:
+        return False, "off"
+    mine = Subscription.objects.filter(user_id=user_id)
+    if mine.filter(is_trial=True).exists():
+        return False, "used"
+    if (
+        mine.filter(plan__service_type=ServiceType.HOSTING)
+        .exclude(status=Subscription.Status.PENDING)
+        .exists()
+    ):
+        return False, "customer"
+    since = timezone.now() - timedelta(days=1)
+    started = Subscription.objects.filter(is_trial=True, created_at__gte=since).count()
+    if started >= settings.TRIAL_DAILY_LIMIT:
+        return False, "busy"
+    return True, "ok"
+
+
+@transaction.atomic
+def start_trial(
+    user_id: str, plan: Plan, *, period_months: int | None = None, resource_ref: str = ""
+) -> Subscription:
+    """The customer's own free trial of a hosting plan (first hosting order only)."""
+    # serialise trial starts of one customer (double clicks, two tabs)
+    list(Subscription.objects.select_for_update().filter(user_id=user_id))
+    eligible, reason = trial_status(user_id)
+    if not eligible:
+        raise TrialNotAvailable(reason)
+    # an unpaid order of the same plan is replaced by the trial
+    for old in Subscription.objects.filter(
+        user_id=user_id,
+        plan__service_type=ServiceType.HOSTING,
+        status=Subscription.Status.PENDING,
+    ):
+        cancel_subscription(str(old.id))
+    return grant_trial(
+        user_id,
+        plan,
+        hours=settings.TRIAL_SELF_SERVICE_HOURS,
+        resource_ref=resource_ref,
+        period_months=period_months,
+    )
 
 
 def end_trials(now: datetime | None = None) -> int:

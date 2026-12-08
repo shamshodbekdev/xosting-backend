@@ -128,3 +128,70 @@ def test_grant_trial_command_accepts_the_client_code(plan, customer_id, fake_red
     assert "trial" in capsys.readouterr().out
     with pytest.raises(CommandError):  # the code must match the user id
         call_command("grant_trial", "XN-000000", "--user-id", customer_id)
+
+
+# ---- the customer's own trial (first hosting order) ---------------------------------
+TRIAL_URL = "/api/v1/billing/subscriptions/trial"
+
+
+def test_new_customer_can_start_a_24_hour_trial_once(customer_client, plan, fake_redis):
+    status = customer_client.get(TRIAL_URL).json()
+    assert status == {"eligible": True, "reason": "ok", "hours": 24}
+
+    r = customer_client.post(
+        TRIAL_URL,
+        {"plan_code": "hosting-start", "resource_ref": "xs9.xosting.net"},
+        format="json",
+    )
+    assert r.status_code == 201, r.content
+    sub = r.json()["subscription"]
+    assert sub["status"] == "active" and sub["is_trial"] is True and sub["open_invoice"] is None
+    hours = (Subscription.objects.get().current_period_end - timezone.now()).total_seconds() / 3600
+    assert 23.9 < hours <= 24
+    assert not Invoice.objects.exists()
+    assert "subscription.activated" in event_types(fake_redis)
+
+    again = customer_client.post(TRIAL_URL, {"plan_code": "hosting-start"}, format="json")
+    assert (
+        again.status_code == 409
+        and again.json()["error"]["details"]["reason"] == "used"
+        or (again.status_code == 409 and "used" in again.content.decode())
+    )
+    assert customer_client.get(TRIAL_URL).json()["reason"] == "used"
+
+
+def test_existing_customers_get_no_trial_but_an_unpaid_order_is_replaced(
+    customer_client, plan, customer_id, fake_redis
+):
+    sub, invoice = services.subscribe(customer_id, plan)  # unpaid first order
+    assert customer_client.get(TRIAL_URL).json()["eligible"] is True
+    r = customer_client.post(TRIAL_URL, {"plan_code": "hosting-start"}, format="json")
+    assert r.status_code == 201
+    sub.refresh_from_db()
+    invoice.refresh_from_db()
+    assert sub.status == "cancelled" and invoice.status == "void"
+
+    other = str(__import__("uuid").uuid4())
+    paid, _ = services.subscribe(other, plan)
+    paid.status = Subscription.Status.ACTIVE
+    paid.save()
+    assert services.trial_status(other) == (False, "customer")
+
+
+def test_trial_daily_limit_and_switch_off(customer_client, plan, settings):
+    settings.TRIAL_DAILY_LIMIT = 0
+    assert customer_client.get(TRIAL_URL).json()["reason"] == "busy"
+    settings.TRIAL_SELF_SERVICE_HOURS = 0
+    assert customer_client.get(TRIAL_URL).json() == {"eligible": False, "reason": "off", "hours": 0}
+    r = customer_client.post(TRIAL_URL, {"plan_code": "hosting-start"}, format="json")
+    assert r.status_code == 409
+
+
+def test_trial_bills_the_chosen_cycle_when_it_ends(customer_id, plan, fake_redis):
+    plan.annual_price = Decimal("290000.00")
+    plan.save()
+    sub = services.start_trial(customer_id, plan, period_months=12)
+    assert sub.period_months == 12
+    services.end_trials(now=timezone.now() + timedelta(hours=25))
+    invoice = Invoice.objects.get(subscription=sub)
+    assert invoice.total == plan.price_for(12)

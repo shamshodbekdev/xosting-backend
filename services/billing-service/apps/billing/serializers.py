@@ -142,6 +142,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "current_period_end",
             "cancelled_at",
             "resource_ref",
+            "is_trial",
             "pending_plan",
             "open_invoice",
             "created_at",

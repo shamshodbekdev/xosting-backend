@@ -729,6 +729,24 @@ docker exec xosting-billing-service-1 python manage.py grant_trial XN-41BA80 \
   payment.
 * One trial per customer; 1 hour to 30 days.
 
+### Self-service: 24 hours free on the first hosting order
+
+The my.xosting.net checkout offers "24 soat bepul sinab ko'rish" (chosen by default) to a
+customer who never had hosting or a trial. It starts the same trial as above, from
+`POST /api/v1/billing/subscriptions/trial` (`GET` tells whether the customer may):
+
+* One per account: refused once the account had a trial or any paid/suspended hosting.
+  An unpaid hosting order of the customer is replaced (cancelled) by the trial.
+* Free address or the customer's own domain only (buying a new domain needs payment).
+* When it ends the period the customer chose (monthly/yearly) is invoiced; nothing is
+  charged automatically.
+* `.env`: `TRIAL_SELF_SERVICE_HOURS` (default 24, `0` turns the offer off) and
+  `TRIAL_DAILY_LIMIT` (default 30 trials started per 24 h across all customers, against
+  sign-up abuse).
+* Admin > Buyurtmalar marks such orders "Bepul sinov".
+* Test: `deploy/tests/trial-e2e.sh` (18 checks, browser + panel + the end of the trial;
+  deletes everything it creates).
+
 ## docs.xosting.net (customer guides)
 
 Public guides in Uzbek, readable without signing in: getting started, payments, domains and

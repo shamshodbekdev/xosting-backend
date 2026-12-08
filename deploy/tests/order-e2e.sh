@@ -130,6 +130,8 @@ const { chromium } = require('playwright');
   const shown = (await address.innerText()).trim();
   const planCard = await p.locator('label', { hasText: 'Start' }).first().innerText();
   await p.screenshot({ path: '/out/checkout.png', fullPage: true });
+  // a new account is offered the free trial first; this test pays from the balance
+  await p.locator('label', { hasText: "Balansdan to'lash" }).first().click();
   await p.locator('#checkout-terms input[type=checkbox]').check();
   await p.getByRole('button', { name: /to'lash$/ }).click();
   await p.getByText('Hostingingiz tayyor!').waitFor({ timeout: 30000 });

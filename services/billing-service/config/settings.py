@@ -189,6 +189,10 @@ CELERY_BEAT_SCHEDULE = {
 # --- Billing policy ---------------------------------------------------------------
 BILLING_CURRENCY = env("BILLING_CURRENCY", "UZS")
 BILLING_INVOICE_DUE_DAYS = env_int("BILLING_INVOICE_DUE_DAYS", 3)
+# Free trial a customer can start by themselves on their first hosting order (0 = off).
+# One per account; TRIAL_DAILY_LIMIT caps how many start per day across all customers.
+TRIAL_SELF_SERVICE_HOURS = env_int("TRIAL_SELF_SERVICE_HOURS", 24)
+TRIAL_DAILY_LIMIT = env_int("TRIAL_DAILY_LIMIT", 30)
 BILLING_RENEWAL_LEAD_DAYS = env_int("BILLING_RENEWAL_LEAD_DAYS", 7)
 BILLING_SUSPEND_GRACE_DAYS = env_int("BILLING_SUSPEND_GRACE_DAYS", 5)
 
