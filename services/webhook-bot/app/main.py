@@ -28,7 +28,7 @@ from .db import DB
 from .handlers import admin, user, wizard
 from .middlewares import Deps, Gate
 from .redact import redact, setup_logging
-from .session_mw import TolerantCallbackAnswers
+from .session_mw import RetryFailedConnections, TolerantCallbackAnswers
 from .store import Store
 from .texts import t
 from .tgapi import TelegramClient
@@ -141,6 +141,7 @@ async def create_app(cfg: Config | None = None) -> web.Application:
     await store.bc_unlock()
     bot = Bot(cfg.token, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
     bot.session.middleware(TolerantCallbackAnswers())
+    bot.session.middleware(RetryFailedConnections())
     me = await bot.get_me()
     deps = Deps(cfg=cfg, db=db, store=store, tg=TelegramClient(), cipher=cipher, bot_id=me.id)
     # FSM in Redis; data expires after a day of inactivity. Never holds tokens.

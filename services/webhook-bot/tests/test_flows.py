@@ -1,5 +1,7 @@
 """User flows end to end through the real dispatcher, middlewares and handlers."""
 
+import pytest
+
 from app.texts import t
 
 from .conftest import BAD_TOKEN, OUR_TOKEN, USER_TOKEN, USER_TOKEN2, redis_dump
@@ -272,7 +274,10 @@ async def test_rate_limit_and_flood(env):
     assert len(handled) <= 8  # burst limit (8 per 5 s) hits before the per-minute one
 
 
-async def test_callback_burst_always_answered(env):
+async def test_callback_burst_always_answered(env, monkeypatch):
+    import app.store
+
+    monkeypatch.setattr(app.store.time, "time", lambda: 1_800_000_002.0)  # one rate window for the whole test
     await start(env)
     await env.deps.db.set_setting("burst_per_5s", 8)  # buttons: twice that, 16 per 5 s
     env.session.reset()
@@ -368,3 +373,58 @@ async def test_too_long_or_broken_html_falls_back_to_plain_text(env):
     env.session.hooks["EditMessageText"] = edit
     await start(env)
     assert len(env.last_text()) <= 4096 and "<b>" not in env.last_text()
+
+
+async def test_failed_connections_are_retried(env, monkeypatch):
+    from aiogram.exceptions import TelegramNetworkError
+
+    from app import session_mw
+
+    monkeypatch.setattr(session_mw, "CONNECT_RETRIES", (0, 0, 0))
+    await start(env)
+    failures = {"n": 2}
+
+    def flaky(m):
+        if failures["n"]:
+            failures["n"] -= 1
+            return TelegramNetworkError(method=m, message="HTTP Client says - ClientConnectorError: Cannot connect "
+                                        "to host api.telegram.org:443 ssl:default [Connection reset by peer]")  # fmt: skip
+        return None
+
+    env.session.hooks["SendMessage"] = flaky
+    env.session.reset()
+    await env.send(U, "/help")
+    assert len(env.session.of("SendMessage")) == 3  # two resets, then delivered
+    assert not await env.deps.db.pool.fetchval("SELECT count(*) FROM errors")
+
+
+async def test_user_bot_calls_retry_failed_connections(monkeypatch):
+    import aiohttp
+
+    from app import tgapi
+
+    monkeypatch.setattr(tgapi, "CONNECT_RETRIES", (0, 0, 0))
+    client = tgapi.TelegramClient()
+    calls = {"n": 0}
+
+    async def post(token, method, data):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise aiohttp.ClientConnectorError(None, OSError(104, "Connection reset by peer"))
+        return {"ok": True, "result": True}
+
+    monkeypatch.setattr(client, "_post", post)
+    assert (await client.call("t", "getMe"))["ok"] and calls["n"] == 3
+    calls["n"] = -10
+    with pytest.raises(tgapi.NetworkError):
+        await client.call("t", "getMe")
+
+
+def test_log_line_never_contains_free_text():
+    from aiogram.types import Chat, Message, Update, User
+
+    from app.middlewares import _describe
+
+    msg = Message(message_id=1, date=0, chat=Chat(id=1, type="private"), from_user=User(id=1, is_bot=False,
+                  first_name="x"), text=USER_TOKEN)  # fmt: skip
+    assert USER_TOKEN not in _describe(Update(update_id=1, message=msg))

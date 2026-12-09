@@ -122,6 +122,7 @@ class Gate(BaseMiddleware):
             return await handler(event, data)  # private block/unblock bookkeeping
         if chat is None or chat.type != "private" or user is None or user.is_bot:
             return None
+        log.info("update %s from %s: %s", event.update_id, user.id, _describe(event))
 
         # 2. tokens never stay in the chat: deleted at once, before waiting for the user's lock
         msg: Message | None = event.message
@@ -206,3 +207,19 @@ async def _subscribe_screen(bot: Bot, data: dict[str, Any], chat_id: int, missin
 
     state: FSMContext = data["state"]
     await show(bot, state, chat_id, t(data["lang"], "subscribe"), subscribe_kb(data["lang"], missing))
+
+
+def _describe(event: Update) -> str:
+    """What the user did, for the log: button data and command names only, never free text
+    (it may be a token, URL or secret)."""
+    if event.callback_query:
+        return f"button {event.callback_query.data!r}"
+    msg = event.message
+    if msg is None:
+        return event.event_type
+    text = msg.text or ""
+    if text.startswith("/"):
+        return f"command {text.split()[0][:32]!r}"
+    if text:
+        return f"text ({len(text)} chars)"
+    return f"{msg.content_type} message"

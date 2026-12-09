@@ -248,9 +248,10 @@ async def env():
     dp = build_dispatcher(deps, storage)
     session = FakeSession()
     bot = Bot(OUR_TOKEN, session=session, default=DefaultBotProperties(parse_mode="HTML"))
-    from app.session_mw import TolerantCallbackAnswers
+    from app.session_mw import RetryFailedConnections, TolerantCallbackAnswers
 
     session.middleware(TolerantCallbackAnswers())
+    session.middleware(RetryFailedConnections())
     e = Env(dp, bot, session, tg, deps, redis)
     yield e
     await redis.aclose()
