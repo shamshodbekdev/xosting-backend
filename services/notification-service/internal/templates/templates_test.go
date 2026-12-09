@@ -147,6 +147,22 @@ func TestEmailCodeAndWelcomeTemplates(t *testing.T) {
 	}
 }
 
+func TestVerificationReminder(t *testing.T) {
+	reg, _ := NewRegistry()
+	out, err := reg.Render("user.email_verification_reminder", Data{FirstName: "Vali"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Vali", "https://auth.xosting.net/verify-email", "6 xonali kod", "24 soat bepul"} {
+		if !strings.Contains(out.Email, want) {
+			t.Errorf("reminder missing %q:\n%s", want, out.Email)
+		}
+	}
+	if out.Audience == Staff || out.Telegram != "" {
+		t.Errorf("reminder is a customer e-mail only: %+v", out)
+	}
+}
+
 func TestMoneyFormat(t *testing.T) {
 	for in, want := range map[[2]string]string{
 		{"59000.00", "UZS"}: "59 000 so'm", {"1250000", "UZS"}: "1 250 000 so'm",

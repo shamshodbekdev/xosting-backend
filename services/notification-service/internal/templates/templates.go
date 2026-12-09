@@ -56,6 +56,17 @@ var specs = map[string]Spec{
 			"xosting.net xodimlari bu kodni hech qachon so'ramaydi — uni hech kimga bermang. " +
 			"Agar xosting.net'da ro'yxatdan o'tmagan bo'lsangiz, xatni e'tiborsiz qoldiring." + signature,
 	},
+	"user.email_verification_reminder": {
+		Subject: "xosting.net: email manzilingizni tasdiqlang",
+		Email: "Assalomu alaykum, {{name .}}!\n\nSiz xosting.net'da ro'yxatdan o'tgansiz, lekin email manzilingiz hali tasdiqlanmagan. " +
+			"Avvalroq tasdiqlash xatlarimiz texnik sabab bilan yetib bormagan bo'lishi mumkin — buning uchun uzr so'raymiz, muammo bartaraf etildi.\n\n" +
+			"Tasdiqlash 1 daqiqa oladi:\n" +
+			"1. Shu sahifani oching: https://auth.xosting.net/verify-email\n" +
+			"2. Hisobingizga kiring (agar so'ralsa).\n" +
+			"3. Emailingizga kelgan 6 xonali kodni kiriting.\n\n" +
+			"Tasdiqlangandan keyin birinchi hostingingizni 24 soat bepul sinab ko'rishingiz mumkin.\n\n" +
+			"Parolingizni eslay olmasangiz: https://auth.xosting.net/forgot-password" + signature,
+	},
 	"user.email_verified": {
 		Subject: "xosting.net'ga xush kelibsiz!",
 		Email: "Assalomu alaykum, {{name .}}!\n\nEmail manzilingiz tasdiqlandi — hisobingiz to'liq tayyor.\n\n" +
