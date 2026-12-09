@@ -220,7 +220,7 @@ def test_transfers_older_than_the_late_window_are_not_matched(customer_client):
 
 def test_staff_can_approve_an_expired_auto_deposit_once(customer_client, staff_client):
     deposit = _expired_deposit(customer_client)
-    listed = staff_client.get(f"{DEPOSITS}?channel=manual,auto").json()["results"]
+    listed = staff_client.get(f"{DEPOSITS}?channel=manual,auto&scope=all").json()["results"]
     assert [(d["id"], d["can_approve"], d["can_reject"]) for d in listed] == [
         (deposit["id"], True, False)
     ]

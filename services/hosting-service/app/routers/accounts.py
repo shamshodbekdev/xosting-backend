@@ -1,7 +1,7 @@
 import logging
 import secrets
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
@@ -55,15 +55,17 @@ async def list_accounts(
     session: Session,
     principal: CurrentPrincipal,
     user_id: uuid.UUID | None = None,
+    scope: Literal["all"] | None = None,
     account_status: Annotated[AccountStatus | None, Query(alias="status")] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[AccountOut]:
     query = select(HostingAccount)
-    if not principal.is_staff:
-        query = query.where(HostingAccount.user_id == uuid.UUID(principal.user_id))
-    elif user_id:
+    # own accounts by default, staff included (the dashboard); staff ask for others explicitly
+    if principal.is_staff and user_id:
         query = query.where(HostingAccount.user_id == user_id)
+    elif not (principal.is_staff and scope == "all"):
+        query = query.where(HostingAccount.user_id == uuid.UUID(principal.user_id))
     if account_status:
         query = query.where(HostingAccount.status == account_status)
 

@@ -143,3 +143,17 @@ def test_availability_survives_cache_outage(client, monkeypatch):
     response = client.get(f"{URL}/availability", params={"name": "no-cache.uz"})
     assert response.status_code == 200
     assert response.json()["status"] == "available"
+
+
+def test_staff_see_only_their_own_domains_unless_they_ask_for_all(
+    client, customer_headers, staff_headers
+):
+    # a staff member opening my.xosting.net is a customer there: no one else's domains
+    domain_id = client.post(URL, json={"name": "mine-only.uz"}, headers=customer_headers).json()[
+        "id"
+    ]
+
+    assert client.get(URL, headers=staff_headers).json() == []
+    everyone = client.get(URL, params={"scope": "all"}, headers=staff_headers).json()
+    assert [d["id"] for d in everyone] == [domain_id]
+    assert client.get(URL, params={"scope": "all"}, headers=customer_headers).status_code == 200

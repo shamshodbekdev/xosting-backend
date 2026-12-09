@@ -53,7 +53,7 @@ def test_tickets_are_private_but_visible_to_staff(client, customer_headers, staf
 
     assert client.get(f"{URL}/{ticket_id}", headers=other).status_code == 404
     assert client.get(URL, headers=other).json() == []
-    assert len(client.get(URL, headers=staff_headers).json()) == 1
+    assert len(client.get(URL, params={"scope": "all"}, headers=staff_headers).json()) == 1
 
 
 def test_customers_can_only_close_or_resolve(client, customer_headers, staff_headers):
@@ -139,6 +139,19 @@ def test_ticket_list_reports_message_counts(client, customer_headers, staff_head
     assert ticket["message_count"] == 1
     client.post(f"{URL}/{ticket['id']}/messages", json={"body": "On it"}, headers=staff_headers)
 
-    listed = client.get(URL, headers=staff_headers).json()
+    listed = client.get(URL, params={"scope": "all"}, headers=staff_headers).json()
 
     assert [(t["id"], t["message_count"]) for t in listed] == [(ticket["id"], 2)]
+
+
+def test_staff_see_only_their_own_tickets_unless_they_ask_for_all(
+    client, customer_headers, staff_headers
+):
+    # a staff member opening my.xosting.net is a customer there: no one else's tickets
+    ticket = _open_ticket(client, customer_headers).json()
+
+    assert client.get(URL, headers=staff_headers).json() == []
+    everyone = client.get(URL, params={"scope": "all"}, headers=staff_headers).json()
+    assert [t["id"] for t in everyone] == [ticket["id"]]
+    # a customer cannot widen the scope
+    assert len(client.get(URL, params={"scope": "all"}, headers=customer_headers).json()) == 1

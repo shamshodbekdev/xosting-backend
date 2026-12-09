@@ -1,5 +1,5 @@
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, select
@@ -74,11 +74,13 @@ async def list_tickets(
     session: Session,
     principal: CurrentPrincipal,
     ticket_status: Annotated[TicketStatus | None, Query(alias="status")] = None,
+    scope: Literal["all"] | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[TicketOut]:
     query = select(Ticket).order_by(Ticket.updated_at.desc()).limit(limit).offset(offset)
-    if not principal.is_staff:
+    # own tickets by default, staff included (the dashboard); the admin panel asks for all
+    if not (principal.is_staff and scope == "all"):
         query = query.where(Ticket.user_id == uuid.UUID(principal.user_id))
     if ticket_status:
         query = query.where(Ticket.status == ticket_status)

@@ -207,7 +207,7 @@ code=$(req "$MY_ORIGIN" "$CJAR" POST /api/v1/billing/deposits -H "Authorization:
   -F amount=5000 -F method=humo -F "receipt=@$WORK/receipt.png;type=image/png")
 check "deposit with receipt" "201 manual pending" "$code $(json '"\(.deposit.channel) \(.deposit.status)"')"
 DEP1=$(json .deposit.id)
-code=$(req "$ADMIN_ORIGIN" "$AJAR" GET "/api/v1/billing/deposits?channel=manual,auto&status=pending" "${AH[@]}")
+code=$(req "$ADMIN_ORIGIN" "$AJAR" GET "/api/v1/billing/deposits?channel=manual,auto&status=pending&scope=all" "${AH[@]}")
 check "staff see it waiting" 1 "$(jq --arg id "$DEP1" '[.results // . | .[] | select(.id == $id and .can_approve and .can_reject)] | length' "$WORK/body")"
 check "staff open the receipt" 200 "$(req "$ADMIN_ORIGIN" "$AJAR" GET "/api/v1/billing/deposits/$DEP1/receipt" "${AH[@]}")"
 check "customers cannot approve" 403 "$(req "$MY_ORIGIN" "$CJAR" POST "/api/v1/billing/deposits/$DEP1/approve" "${CH[@]}")"

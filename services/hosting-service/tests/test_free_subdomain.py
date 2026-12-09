@@ -181,7 +181,7 @@ def test_paid_order_for_a_taken_free_address_gets_the_nearest_one(
 
     client.portal.call(consumer.handle, activated(customer_id, sub, domain="shop.xosting.net"))
 
-    accounts = client.get(URL, headers=staff_headers).json()["items"]
+    accounts = client.get(URL, params={"scope": "all"}, headers=staff_headers).json()["items"]
     mine = next(a for a in accounts if a["subscription_id"] == sub)
     assert mine["domain"] == mine["free_subdomain"] == "xs1.xosting.net"
     assert mine["status"] == "active"

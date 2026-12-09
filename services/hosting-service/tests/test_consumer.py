@@ -60,7 +60,9 @@ def no_sleep(monkeypatch):
 
 
 def accounts(client, staff_headers):
-    return client.get("/api/v1/hosting/accounts", headers=staff_headers).json()["items"]
+    return client.get(
+        "/api/v1/hosting/accounts", params={"scope": "all"}, headers=staff_headers
+    ).json()["items"]
 
 
 def stream_events(run, redis_client, etype):
@@ -206,3 +208,21 @@ def test_stream_drops_bad_events_without_blocking(
     assert run(consumer.poll, None) == 2
     assert run(redis_client.xpending, STREAM, GROUP)["pending"] == 0
     assert len(accounts(client, staff_headers)) == 1
+
+
+def test_staff_see_only_their_own_accounts_unless_they_ask_for_all(
+    client, consumer, run, staff_headers, customer_id
+):
+    # a staff member opening my.xosting.net is a customer there: no one else's hosting
+    run(
+        consumer.handle,
+        activated(customer_id, str(uuid.uuid4()), plan="hosting-business", domain="own.uz"),
+    )
+
+    mine = client.get("/api/v1/hosting/accounts", headers=staff_headers).json()
+    assert mine["items"] == [] and mine["total"] == 0
+    assert len(accounts(client, staff_headers)) == 1
+    one = client.get(
+        "/api/v1/hosting/accounts", params={"user_id": customer_id}, headers=staff_headers
+    )
+    assert len(one.json()["items"]) == 1

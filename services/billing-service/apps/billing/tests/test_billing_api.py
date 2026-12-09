@@ -143,3 +143,18 @@ def test_cancel_pending_subscription_voids_invoice(customer_client, plan):
 
 def test_unauthenticated_requests_are_rejected(client, plan):
     assert client.get("/api/v1/billing/invoices").status_code == 401
+
+
+def test_staff_see_only_their_own_records_unless_they_ask_for_all(
+    customer_client, staff_client, customer_id, plan, fake_redis
+):
+    """A staff member opening my.xosting.net is a customer there: no one else's data."""
+    _subscribe(customer_client)
+
+    for path in ("/api/v1/billing/subscriptions", "/api/v1/billing/invoices"):
+        assert staff_client.get(path).json()["results"] == [], path
+        assert len(staff_client.get(f"{path}?scope=all").json()["results"]) == 1, path
+        assert len(staff_client.get(f"{path}?user_id={customer_id}").json()["results"]) == 1, path
+    assert staff_client.get("/api/v1/billing/deposits").json()["results"] == []
+    # a customer cannot widen the scope
+    assert len(customer_client.get("/api/v1/billing/invoices?scope=all").json()["results"]) == 1

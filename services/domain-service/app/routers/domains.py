@@ -1,6 +1,6 @@
 import logging
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
@@ -176,14 +176,16 @@ async def list_domains(
     session: Session,
     principal: CurrentPrincipal,
     user_id: uuid.UUID | None = None,
+    scope: Literal["all"] | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[DomainOut]:
     query = select(Domain).order_by(Domain.created_at.desc()).limit(limit).offset(offset)
-    if not principal.is_staff:
-        query = query.where(Domain.user_id == uuid.UUID(principal.user_id))
-    elif user_id:
+    # own domains by default, staff included (the dashboard); staff ask for others explicitly
+    if principal.is_staff and user_id:
         query = query.where(Domain.user_id == user_id)
+    elif not (principal.is_staff and scope == "all"):
+        query = query.where(Domain.user_id == uuid.UUID(principal.user_id))
     zones = await _zones(request, session)
     return [to_out(d, zones) for d in await session.scalars(query)]
 

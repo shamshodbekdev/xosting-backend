@@ -99,7 +99,7 @@ ATOKEN=$(json .access)
 code=$(req "$ADMIN_ORIGIN" "$WORK/c2.jar" POST /api/v1/auth/token -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"client\":\"admin\"}")
 check "customer cannot sign in to admin" 403 "$code"
-req "$ADMIN_ORIGIN" "$AJAR" GET "/api/v1/billing/deposits?status=pending" -H "Authorization: Bearer $ATOKEN" > /dev/null
+req "$ADMIN_ORIGIN" "$AJAR" GET "/api/v1/billing/deposits?status=pending&scope=all" -H "Authorization: Bearer $ATOKEN" > /dev/null
 jq -e --arg id "$DEPOSIT_ID" '(.results // .) | map(.id) | index($id) != null' "$WORK/body" > /dev/null \
   && ok "admin sees the pending deposit" || bad "deposit $DEPOSIT_ID not in admin list"
 code=$(curl -sS -o "$WORK/receipt.out" -w '%{http_code}' "$API/api/v1/billing/deposits/$DEPOSIT_ID/receipt" \

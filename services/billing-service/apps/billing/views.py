@@ -76,13 +76,19 @@ class BadGateway(APIException):
 
 
 class OwnedQuerysetMixin:
-    """Customers see their own records; staff may see all (optionally ?user_id=)."""
+    """Customers see only their own records. Staff reach any record by id (approve, refund,
+    receipt...), but a *list* shows their own records unless they ask for others: a staff
+    member opening my.xosting.net is a customer there. ``?user_id=`` lists one customer,
+    ``?scope=all`` everyone (the admin panel)."""
 
     def scope_queryset(self, queryset: QuerySet) -> QuerySet:
         user = self.request.user
+        params = self.request.query_params
         if user.is_staff:
-            user_id = self.request.query_params.get("user_id")
-            return queryset.filter(user_id=user_id) if user_id else queryset
+            if user_id := params.get("user_id"):
+                return queryset.filter(user_id=user_id)
+            if params.get("scope") == "all" or getattr(self, "action", None) != "list":
+                return queryset
         return queryset.filter(user_id=user.id)
 
 
