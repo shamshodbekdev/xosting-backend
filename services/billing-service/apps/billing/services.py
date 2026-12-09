@@ -402,6 +402,8 @@ def trial_status(user_id: str, *, email_verified: bool = True) -> tuple[bool, st
     if (
         mine.filter(plan__service_type=ServiceType.HOSTING)
         .exclude(status=Subscription.Status.PENDING)
+        # an order cancelled before it ever started (never paid) is not hosting they had
+        .exclude(status=Subscription.Status.CANCELLED, current_period_start__isnull=True)
         .exists()
     ):
         return False, "customer"

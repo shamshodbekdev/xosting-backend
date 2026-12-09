@@ -178,6 +178,17 @@ def test_existing_customers_get_no_trial_but_an_unpaid_order_is_replaced(
     assert services.trial_status(other) == (False, "customer")
 
 
+def test_an_order_cancelled_before_it_started_does_not_count_as_hosting(plan, customer_id):
+    sub, _ = services.subscribe(customer_id, plan)
+    services.cancel_subscription(str(sub.id))  # never paid, never started
+    assert services.trial_status(customer_id) == (True, "ok")
+
+    sub.refresh_from_db()
+    sub.current_period_start = timezone.now() - timedelta(days=30)
+    sub.save()  # had hosting, then cancelled
+    assert services.trial_status(customer_id) == (False, "customer")
+
+
 def test_trial_daily_limit_and_switch_off(customer_client, plan, settings):
     settings.TRIAL_DAILY_LIMIT = 0
     assert customer_client.get(TRIAL_URL).json()["reason"] == "busy"
