@@ -780,6 +780,14 @@ The confirmed state:
 Unconfirmed customers see a reminder in my.xosting.net. The free hosting trial needs a
 confirmed address (`reason: verify`).
 
+To e-mail every unconfirmed customer a link to the confirmation page, run the command
+below. Leave out `--dry-run` to send. A customer reminded in the last 7 days is skipped, so
+a repeated run sends nothing new.
+
+```
+deploy/xostingctl compose exec -T auth-service python manage.py remind_unverified --dry-run --exclude-domain xosting.net
+```
+
 `deploy/tests/verify-e2e.sh` (11 checks) signs up with the local mailbox
 `no-reply@xosting.net`. It reads the real e-mail from its Maildir, confirms, and cleans up.
 
