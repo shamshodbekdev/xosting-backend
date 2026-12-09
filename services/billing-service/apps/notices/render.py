@@ -241,9 +241,17 @@ def card_transfer_unmatched(evt: Event) -> str:
 # ------------------------------------------------------------------- support ---
 
 
-def _ticket_head(evt: Event, title: str) -> list[str]:
+# example.com is reserved (RFC 2606) and never a real mailbox: these are the customers the
+# automated tests (deploy/tests/*.sh) create. Their tickets must not alarm support staff.
+TEST_EMAIL_DOMAIN = "@example.com"
+
+
+def _is_test_customer(customer: customers.Customer) -> bool:
+    return customer.email.strip().lower().endswith(TEST_EMAIL_DOMAIN)
+
+
+def _ticket_head(evt: Event, title: str, customer: customers.Customer) -> list[str]:
     p = evt["payload"]
-    customer = customers.lookup(evt.get("user_id"))
     return [
         title,
         "",
@@ -255,8 +263,11 @@ def _ticket_head(evt: Event, title: str) -> list[str]:
     ]
 
 
-def ticket_created(evt: Event) -> str:
-    lines = _ticket_head(evt, "🆘 <b>Yangi tiket</b>")
+def ticket_created(evt: Event) -> str | None:
+    customer = customers.lookup(evt.get("user_id"))
+    if _is_test_customer(customer):
+        return None
+    lines = _ticket_head(evt, "🆘 <b>Yangi tiket</b>", customer)
     lines += [
         f"🕒 Vaqt: {when(evt.get('occurred_at'))}",
         "",
@@ -268,9 +279,11 @@ def ticket_created(evt: Event) -> str:
     return "\n".join(lines)
 
 
-def ticket_customer_replied(evt: Event) -> str:
+def ticket_customer_replied(evt: Event) -> str | None:
     p = evt["payload"]
     customer = customers.lookup(evt.get("user_id"))
+    if _is_test_customer(customer):
+        return None
     lines = [
         "💬 <b>Mijoz tiketga javob yozdi</b>",
         "",

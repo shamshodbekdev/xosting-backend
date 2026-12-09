@@ -47,7 +47,7 @@ def notice_env(settings, fake_redis, monkeypatch):
 def customer(monkeypatch, customer_id):
     person = customers.Customer(
         user_id=customer_id,
-        email="vali@example.com",
+        email="vali@mail.uz",
         full_name="Vali <Karimov>",
         phone="+998901234567",
         email_verified=True,
@@ -294,7 +294,7 @@ def test_ticket_notices_carry_full_escaped_text(customer, customer_id):
     assert "#AB12CD34" in created and "Sayt &lt;down&gt;" in created
     assert "Texnik" in created and "🔴 shoshilinch" in created
     assert esc(body) in created  # the full text, not a preview
-    assert "vali@example.com" in created and "+998901234567" in created
+    assert "vali@mail.uz" in created and "+998901234567" in created
 
     reply = render.render(
         _evt(
@@ -304,6 +304,17 @@ def test_ticket_notices_carry_full_escaped_text(customer, customer_id):
         )
     )
     assert "Mijoz tiketga javob yozdi" in reply and "Rahmat &lt;3" in reply
+
+
+def test_test_customers_tickets_are_not_announced(monkeypatch, customer_id):
+    bot = customers.Customer(
+        user_id=customer_id, email="e2e-ui-1796838985@Example.com", full_name="Aziz Karimovich"
+    )
+    monkeypatch.setattr(customers, "lookup", lambda user_id: bot)
+    for kind in ("support.ticket.created", "support.ticket.customer_replied"):
+        payload = {"number": "8D39FF00", "subject": "Pochta sozlamalari", "body": "?"}
+        evt = _evt(kind, payload, user_id=customer_id)
+        assert render.render(evt) is None  # deliver_event sends nothing for an empty render
 
 
 def test_trial_notices(fake_redis, customer, customer_id):
