@@ -431,6 +431,22 @@ else
 fi
 if [ -n "${SHOTS:-}" ]; then cp "$WORK"/out/*.png "$SHOTS"/ 2>/dev/null || true; fi
 
+echo "== staff on my.xosting.net see only their own records"
+code=$(req "$MY_ORIGIN" POST /api/v1/auth/token -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$STAFF_EMAIL\",\"password\":\"$STAFF_PASSWORD\",\"client\":\"customer\"}")
+check "staff signs in to the dashboard" 200 "$code"
+SH=(-H "Authorization: Bearer $(json .access)")
+for path in billing/subscriptions billing/invoices billing/deposits hosting/accounts support/tickets domains; do
+  req "$MY_ORIGIN" GET "/api/v1/$path" "${SH[@]}" > /dev/null
+  # the new staff member owns nothing, so anything listed belongs to someone else
+  check "dashboard list $path is empty for staff" 0 "$(jq '(if type == "array" then . else (.results // .items) end) | length' "$WORK/body")"
+done
+for path in billing/subscriptions hosting/accounts support/tickets; do
+  req "$ADMIN_ORIGIN" GET "/api/v1/$path?scope=all&limit=100" "${SH[@]}" > /dev/null
+  check "admin list $path (scope=all) shows the customer" true \
+    "$(jq --arg u "$USER_ID" '[(if type == "array" then . else (.results // .items) end)[] | select(.user_id == $u)] | length > 0' "$WORK/body")"
+done
+
 echo "== the backend agrees"
 req "$ADMIN_ORIGIN" GET "/api/v1/billing/invoices/$INV_B" "${CH[@]}" > /dev/null
 check "order B invoice paid by staff" paid "$(json .status)"
