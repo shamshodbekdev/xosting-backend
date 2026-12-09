@@ -75,6 +75,7 @@ curl -sS -o "$WORK/body" -X POST "$API/api/v1/auth/register" -H "Origin: $AUTH_O
   -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"first_name\":\"Aziz\",\"last_name\":\"Karimov\",\"client\":\"customer\"}"
 USER_ID=$(json '.user.id // .id // empty')
+sql auth_db "update accounts_user set email_verified=true where id='$USER_ID'" > /dev/null  # my.xosting.net needs a confirmed e-mail
 req POST /api/v1/auth/token -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"client\":\"customer\"}" > /dev/null
 CH=(-H "Authorization: Bearer $(json .access)")

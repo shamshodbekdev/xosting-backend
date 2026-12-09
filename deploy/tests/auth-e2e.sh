@@ -110,6 +110,11 @@ const E = process.env;
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`); };
 const onMy = (p) => new URL(p.url()).origin === E.MY;
+// the browser container has no database: the shell marks the address confirmed
+const markVerified = async (addr) => {
+  fs.writeFileSync('/w/verify-request', addr);
+  for (let i = 0; i < 60 && fs.existsSync('/w/verify-request'); i++) await new Promise((r) => setTimeout(r, 500));
+};
 const waitMy = (p) => p.waitForURL((u) => new URL(u).origin === E.MY, { timeout: 30000 });
 const PW = 'Xosting-e2e-' + Date.now();
 const email = (n) => `${E.PREFIX}-${n}@example.com`;
@@ -161,8 +166,17 @@ const email = (n) => `${E.PREFIX}-${n}@example.com`;
     // a new account first lands on the e-mail code page; "later" goes on to the dashboard
     await p.waitForURL(/\/verify-email/, { timeout: 20000 });
     await p.getByText('Emailingizni tasdiqlang').first().waitFor({ timeout: 15000 });
-    await p.getByRole('button', { name: 'Keyinroq tasdiqlash' }).click();
-    await waitMy(p);
+    check('sign up asks for the e-mail code', /\/verify-email/.test(p.url()), p.url());
+    // an unconfirmed customer cannot use the dashboard: it sends them back to the code page
+    await p.goto(E.MY + '/dashboard', { waitUntil: 'commit' });
+    await p.waitForURL((u) => new URL(u).origin === E.AUTH && /\/verify-email/.test(u), { timeout: 30000 });
+    check('the dashboard sends an unconfirmed customer to the code page', /next=/.test(p.url()), p.url());
+    // signing in again also lands on the code page, not the dashboard
+    await p.goto(E.AUTH + '/', { waitUntil: 'commit' });
+    await p.waitForURL(/\/verify-email/, { timeout: 30000 });
+    check('an unconfirmed session skips to the code page', true, p.url());
+    await markVerified(email('a'));
+    await p.goto(E.MY + '/dashboard', { waitUntil: 'commit' });
     await p.getByText('Xush kelibsiz').first().waitFor({ timeout: 20000 });
     check('sign up opens the dashboard', onMy(p), p.url());
   });
@@ -299,6 +313,11 @@ JS
 ( while [ -d "$WORK" ]; do
     if [ -f "$WORK/reset-request" ] && [ ! -f "$WORK/reset-answer" ]; then
       "$WORK/reset-link.sh" "$(cat "$WORK/reset-request")" > "$WORK/reset-answer.tmp" && mv "$WORK/reset-answer.tmp" "$WORK/reset-answer"
+    fi
+    if [ -f "$WORK/verify-request" ]; then
+      addr=$(tr -cd 'a-z0-9@._-' < "$WORK/verify-request")
+      sql auth_db "update accounts_user set email_verified=true where email='$addr'" > /dev/null
+      rm -f "$WORK/verify-request"
     fi
     sleep 1
   done ) &

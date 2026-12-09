@@ -104,6 +104,7 @@ code=$(req "$AUTH_ORIGIN" "$CJAR" POST /api/v1/auth/register -H 'Content-Type: a
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"first_name\":\"E2E\",\"last_name\":\"Payments\",\"client\":\"customer\"}")
 check "customer registers" 201 "$code"
 USER_ID=$(json '.user.id // .id // empty')
+sql auth_db "update accounts_user set email_verified=true where id='$USER_ID'" > /dev/null  # my.xosting.net needs a confirmed e-mail
 STAFF_ID=$("${DC[@]}" exec -T -e "E=$STAFF_EMAIL" -e "P=$STAFF_PASSWORD" auth-service python manage.py shell -c '
 import os
 from django.contrib.auth import get_user_model
