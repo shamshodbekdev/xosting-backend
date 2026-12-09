@@ -123,7 +123,9 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": ["apps.core.throttling.FailOpenScopedRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
         "login": env("THROTTLE_LOGIN", "10/min"),
-        "refresh": env("THROTTLE_REFRESH", "120/min"),
+        # per IP: many customers share one mobile-carrier IP (CGNAT); the refresh cookie itself
+        # is the secret, so this only stops floods
+        "refresh": env("THROTTLE_REFRESH", "600/min"),
         "register": env("THROTTLE_REGISTER", "5/min"),
         "password": env("THROTTLE_PASSWORD", "5/min"),
         "email_code": env("THROTTLE_EMAIL_CODE", "20/min"),
