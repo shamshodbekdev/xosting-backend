@@ -292,6 +292,16 @@ const rec = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: St
     await dialog().getByText(E.EMAIL).first().waitFor({ timeout: 10000 });
     await p.keyboard.press('Escape');
   });
+  await step('customers: search by client ID (XN-..., short, UUID)', async () => {
+    const code = 'XN-' + E.USER_ID.replace(/-/g, '').slice(0, 6).toUpperCase();
+    for (const q of [code, code.slice(3).toLowerCase(), 'xn ' + code.slice(3), E.USER_ID]) {
+      await search(q);
+      await row(E.EMAIL).first().waitFor({ timeout: 5000 });
+      if ((await p.locator('tbody tr').count()) !== 1) throw new Error(`"${q}" lists more than the customer`);
+      await row(E.EMAIL).first().getByText(code).waitFor({ timeout: 5000 }); // the ID is shown
+    }
+    await search(E.EMAIL);
+  });
   await step('customers: delete refused while services run', async () => {
     await row(E.EMAIL).first().getByRole('button', { name: "O'chirish" }).click();
     await dialog().getByRole('button', { name: /Ha, o'chirish/ }).click();
@@ -445,7 +455,7 @@ JS
 mkdir -p "$WORK/out"
 docker run --rm --network host -v "$WORK:/w" -v "$WORK/out:/out" -w /w \
   -e API="$API" -e ADMIN="$ADMIN_ORIGIN" -e STAFF_EMAIL="$STAFF_EMAIL" -e STAFF_PASSWORD="$STAFF_PASSWORD" \
-  -e EMAIL="$EMAIL" -e DOMAIN_A="$DOMAIN_A" -e PANEL_USER="$U_A" -e SUBJECT="$SUBJECT" "$PLAYWRIGHT_IMAGE" \
+  -e EMAIL="$EMAIL" -e USER_ID="$USER_ID" -e DOMAIN_A="$DOMAIN_A" -e PANEL_USER="$U_A" -e SUBJECT="$SUBJECT" "$PLAYWRIGHT_IMAGE" \
   sh -c 'npm i -s playwright@1.58.0 > /dev/null 2>&1; node admin.js' < /dev/null > "$WORK/ui.out" 2>&1
 UI=$(tail -1 "$WORK/ui.out")
 if jq -e 'type == "array"' <<< "$UI" > /dev/null 2>&1; then
