@@ -122,7 +122,12 @@ class FakeISPManager:
                 kind = "ssl_existing" if self.cert_state == "issued" else "ssl_selfsigned"
                 elem["type"] = {"$orig": kind, "$": kind}
             elems = [
-                {**elem, "key": {"$": f"{c['domain_name']}_le{self.certs}"}}
+                {
+                    **elem,
+                    "key": {"$": f"{c['domain_name']}_le{self.certs}"},
+                    "info": {"$": c.get("domain", "")},
+                    "valid_after": {"$": "2099-01-01"},
+                }
                 for c in self.calls
                 if c["func"] == "letsencrypt.generate"
             ][-1:]

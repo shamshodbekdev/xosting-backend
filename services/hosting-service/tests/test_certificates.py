@@ -132,3 +132,55 @@ def test_panel_error_does_not_break_provisioning(
     monkeypatch.setattr(type(client.app.state.ispmanager), "issue_certificate", broken)
     account = _create(client, staff_headers, customer_id, "shop.xosting.net")
     assert account["status"] == "active"
+
+
+def _age_order(client, account_id, hours):
+    """Move the account's last certificate change ``hours`` into the past."""
+    import uuid
+    from datetime import timedelta
+
+    from app.db import utcnow
+    from app.models import HostingAccount
+
+    async def move():
+        async with client.app.state.sessionmaker() as session:
+            account = await session.get(HostingAccount, uuid.UUID(account_id))
+            account.ssl_updated_at = utcnow() - timedelta(hours=hours)
+            await session.commit()
+
+    client.portal.call(move)
+
+
+def test_slow_order_is_not_ordered_again(
+    client, staff_headers, customer_id, ispmanager, dns, auto_ssl
+):
+    """ISPmanager keeps retrying an order for hours (Let's Encrypt rate limits): a second
+    order for the same names would only spend one more of the five a week."""
+    dns.add("shop.xosting.net")
+    account = _create(client, staff_headers, customer_id, "shop.xosting.net")
+    _age_order(client, account["id"], 7)
+    _sync(client, account["id"])
+    _sync(client, account["id"])
+    assert len(_orders(ispmanager)) == 1 and _redirects(ispmanager) == []
+
+    ispmanager.cert_state = "issued"  # it got there in the end
+    _sync(client, account["id"])
+    assert len(_orders(ispmanager)) == 1 and len(_redirects(ispmanager)) == 1
+
+
+def test_issued_certificate_is_reused_instead_of_ordered(
+    client, staff_headers, customer_id, ispmanager, dns, auto_ssl
+):
+    dns.add("shop.xosting.net")
+    account = _create(client, staff_headers, customer_id, "shop.xosting.net")
+    ispmanager.cert_state = "failed"
+    _sync(client, account["id"])
+    ispmanager.cert_state = "issued"  # ISPmanager got it on a later attempt of its own
+    _sync(client, account["id"])
+
+    assert len(_orders(ispmanager)) == 1
+    used = [c for c in ispmanager.calls if c["func"] == "webdomain.edit" and c.get("ssl_cert")]
+    assert used[-1]["ssl_cert"] == "shop.xosting.net_le1"
+    assert len(_redirects(ispmanager)) == 1
+    _sync(client, account["id"])  # up to date: nothing more
+    assert len(_orders(ispmanager)) == 1 and len(_redirects(ispmanager)) == 1

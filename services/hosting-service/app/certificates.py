@@ -7,7 +7,11 @@ background check (every ``certificates_check_seconds``) follows the order, order
 when more names point here, and turns on the HTTP -> HTTPS redirect once every name of
 the site is covered. ISPmanager renews the certificates itself.
 
-A failed order is retried after RETRY_FAILED: Let's Encrypt limits failed validations.
+Let's Encrypt issues at most five certificates for the same names a week, so an order
+is never placed while one for the site is still in progress (ISPmanager retries on its
+own, sometimes hours later), and a certificate already issued for the names is put back
+on the site instead of ordering another. A failed order is retried after RETRY_FAILED:
+Let's Encrypt also limits failed validations.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from .models import AccountStatus, HostingAccount
 logger = logging.getLogger(__name__)
 
 RETRY_FAILED = timedelta(hours=6)
-PENDING_TIMEOUT = timedelta(hours=1)
+PENDING_TIMEOUT = timedelta(hours=24)
 DNS_TIMEOUT = 5.0
 
 
@@ -86,15 +90,27 @@ async def sync_certificate(state: Any, account_id: uuid.UUID) -> None:
                 await session.commit()
                 if account.ssl_state == "failed":
                     logger.warning("certificate not issued", extra={**log, "names": names})
+                else:
+                    logger.info("certificate issued", extra={**log, "names": sorted(covered)})
+                    if covered >= set(names):
+                        await client.redirect_to_https(owner, site)
                     return
-                logger.info("certificate issued", extra={**log, "names": sorted(covered)})
-                if covered >= set(names):
-                    await client.redirect_to_https(owner, site)
-            if account.ssl_state == "failed" and _age(account.ssl_updated_at) < RETRY_FAILED:
-                return
 
             here = [n for n in names if await points_here(n, settings.hosting_server_ip)]
             if not here or (account.ssl_state == "issued" and set(here) <= covered):
+                return
+            existing = await client.issued_certificate(owner, here)
+            if existing:
+                await client.use_certificate(owner, site, existing)
+                account.ssl_cert, account.ssl_names = existing, " ".join(here)
+                account.ssl_state = "issued"
+                account.ssl_updated_at = utcnow()
+                await session.commit()
+                logger.info("certificate reused", extra={**log, "names": here, "cert": existing})
+                if set(here) >= set(names):
+                    await client.redirect_to_https(owner, site)
+                return
+            if account.ssl_state == "failed" and _age(account.ssl_updated_at) < RETRY_FAILED:
                 return
             account.ssl_cert = await client.issue_certificate(
                 owner, site, here, email=f"webmaster@{site}"

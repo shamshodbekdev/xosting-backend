@@ -11,6 +11,7 @@ Reference: https://docs.ispmanager.com/ispmanager6/api
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -254,6 +255,29 @@ class ISPManagerClient:
             keylen="2048",
         )
         return name
+
+    async def issued_certificate(self, owner: str, names: list[str]) -> str | None:
+        """An issued (not self-signed) certificate of ``owner`` that covers every one of
+        ``names`` and is valid for at least two more weeks, or None. Reusing one keeps
+        Let's Encrypt from being asked again for names it already certified: it allows
+        five certificates for the same names a week."""
+        soon = (datetime.now(UTC) + timedelta(days=14)).date().isoformat()
+        doc = await self.call("sslcert", su=owner)
+        best: tuple[str, str] | None = None
+        for elem in doc.get("elem", []):
+            kind = elem.get("type")
+            kind = kind.get("$orig") if isinstance(kind, dict) else kind
+            if (kind or _value(elem.get("cert_type"))) != "ssl_existing":
+                continue
+            until = _value(elem.get("valid_after"))  # ISPmanager's name for the end date
+            if until < soon or not set(names) <= set(_value(elem.get("info")).split()):
+                continue
+            if best is None or until > best[1]:
+                best = (_value(elem.get("key")), until)
+        return best[0] if best else None
+
+    async def use_certificate(self, owner: str, site: str, name: str) -> None:
+        await self.call("webdomain.edit", su=owner, elid=site, sok="ok", ssl_cert=name)
 
     async def certificate_state(self, owner: str, name: str) -> str:
         """ "processing", "issued" or "failed" (also when the certificate is gone)."""
