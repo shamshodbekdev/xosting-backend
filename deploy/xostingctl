@@ -86,6 +86,13 @@ case "${1:-}" in
     else
       echo "# docs.xosting.net: no certificate yet (see deploy/README.md)" > /etc/nginx/conf.d/xosting-docs.conf.inc
     fi
+    # m.xosting.net: the vhost lives in the mobile panel's repository (MOBILE_SRC)
+    mobile_conf="${MOBILE_SRC:-/var/www/mobil-panel}/deploy/nginx/xosting-mobile.conf.inc"
+    if [ -s /etc/letsencrypt/live/m.xosting.net/fullchain.pem ] && [ -s "$mobile_conf" ]; then
+      install_nginx_conf "$mobile_conf" /etc/nginx/conf.d/xosting-mobile.conf.inc
+    else
+      echo "# m.xosting.net: no certificate yet (see deploy/README.md)" > /etc/nginx/conf.d/xosting-mobile.conf.inc
+    fi
     nginx -t && systemctl reload nginx ;;
   docs-site)
     # Guides live in their own repository (github.com/shamshodbekdev/docs-xosting.net).
