@@ -144,7 +144,7 @@ check "delete"                              200 "$(req POST "$P/files/delete" "$
 [ ! -e "/var/www/$PUSER/data/e2e" ] && ok "gone from disk" || bad "gone from disk"
 
 echo "== sites"
-SITE="e2e-$TS.example.com"
+SITE="${SITE:-e2e-$TS.example.com}"
 check "list"                                200 "$(req GET "$P/sites" "${H[@]}")"
 check "create"                              201 "$(req POST "$P/sites" "${H[@]}" "${JS[@]}" -d "{\"name\":\"$SITE\"}")"
 check "details"                             200 "$(req GET "$P/sites/$SITE" "${H[@]}")"
@@ -251,6 +251,8 @@ const pages = ['', '/files', '/files?path=%2Fwww', '/sites', '/sites/' + E.SITE,
       if (wide > 1) problems.push(`${theme} ${path || '/'}: ${wide}px horizontal overflow`);
       const name = (path || '/home').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
       await p.screenshot({ path: `/out/${theme}-${name}.png`, fullPage: true });
+      await p.evaluate(() => window.scrollTo(0, 0));
+      await p.screenshot({ path: `/out/screen-${theme}-${name}.png` });
     }
   }
   // the create sheet in the file manager
