@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.conf import settings
 from django.utils.text import slugify
 from rest_framework import serializers
@@ -461,6 +463,23 @@ class DepositOptionsSerializer(serializers.Serializer):
     methods = DepositMethodOptionSerializer(many=True)
     #: The HUMO card to transfer to when HUMO deposits need a receipt (no auto-confirm).
     humo_card = ReceivingCardSerializer(allow_null=True)
+
+
+class WalletAdjustSerializer(serializers.Serializer):
+    """Staff: credit or debit a customer's balance by hand."""
+
+    direction = serializers.ChoiceField(choices=["credit", "debit"])
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("1"))
+    reason = serializers.CharField(min_length=3, max_length=255, trim_whitespace=True)
+
+    def signed_amount(self) -> Decimal:
+        amount = self.validated_data["amount"]
+        return amount if self.validated_data["direction"] == "credit" else -amount
+
+
+class WalletAdjustmentSerializer(serializers.Serializer):
+    transaction = WalletTransactionSerializer(source="entry")
+    wallet = WalletSerializer()
 
 
 class DepositRejectSerializer(serializers.Serializer):

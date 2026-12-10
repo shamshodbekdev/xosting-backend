@@ -434,6 +434,8 @@ class WalletTransaction(models.Model):
         Invoice, on_delete=models.PROTECT, null=True, blank=True, related_name="ledger_entries"
     )
     created_by = models.UUIDField(null=True, blank=True)
+    # Manual adjustments: the client's Idempotency-Key, so a retried request posts once
+    idempotency_key = models.CharField(max_length=80, null=True, blank=True, unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

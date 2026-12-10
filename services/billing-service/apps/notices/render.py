@@ -245,6 +245,29 @@ def deposit_expired(evt: Event) -> str | None:
     )
 
 
+def wallet_adjusted(evt: Event) -> str:
+    """A staff member changed a customer's balance by hand: always worth a look."""
+    p = evt["payload"]
+    customer = _customer(evt.get("user_id"))
+    amount = Decimal(str(p.get("amount") or "0"))
+    currency = p.get("currency", "UZS")
+    credit = amount > 0
+    lines = [
+        *(_large_banner(amount) if credit else []),
+        "➕ <b>Balans qo'lda to'ldirildi</b>" if credit else "➖ <b>Balansdan qo'lda yechildi</b>",
+        "",
+        *_customer_lines(customer),
+        f"💰 Summa: <b>{'+' if credit else '−'}{money(abs(amount), currency)}</b>",
+        f"📝 Sabab: {esc(p.get('reason') or '—')}",
+        f"🏦 Yangi balans: <b>{money(p.get('balance_after'), currency)}</b>",
+        f"✍️ Kim: {esc(p.get('staff_email') or '—')}",
+        f"🕒 Vaqt: {when(evt.get('occurred_at'))}",
+        "",
+        admin_link(PAGES["customers"], "Mijozlar"),
+    ]
+    return "\n".join(lines)
+
+
 def card_transfer_unmatched(evt: Event) -> str:
     p = evt["payload"]
     lines = [
@@ -504,6 +527,7 @@ RENDERERS: dict[str, Callable[[Event], str | None]] = {
     "deposit.failed": deposit_failed,
     "deposit.expired": deposit_expired,
     "card_transfer.unmatched": card_transfer_unmatched,
+    "wallet.adjusted": wallet_adjusted,
     "support.ticket.created": ticket_created,
     "support.ticket.customer_replied": ticket_customer_replied,
     "subscription.created": subscription_created,

@@ -3,7 +3,8 @@
 # temporary staff member, against real data made for the test:
 #
 #   every page  opens with its heading, no failed API call, no browser error (screenshot each)
-#   customers   search, view, suspend + re-activate, delete refused while services run
+#   customers   search, view, balance credit + debit by hand (overdraw refused), suspend +
+#               re-activate, delete refused while services run
 #   hosting     view, one-click panel login (opens ISPmanager), suspend, resume, terminate
 #   orders      an unpaid order activated by recording a staff payment
 #   payments    a HUMO receipt top-up approved -> balance credited
@@ -296,6 +297,31 @@ const rec = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail: St
     await dialog().getByRole('button', { name: /Ha, o'chirish/ }).click();
     await toast("Avval mijoz xizmatlarini to'xtating");
   });
+  await step('customers: balance credit, overdraw refused, debit', async () => {
+    await p.keyboard.press('Escape').catch(() => {});
+    await row(E.EMAIL).first().getByRole('button', { name: 'Balans', exact: true }).click();
+    const d = dialog();
+    await d.getByText('Balans tarixi').waitFor({ timeout: 10000 });
+    const amount = d.getByLabel(/Summa/), reason = d.getByLabel(/Sabab/);
+    await amount.fill('12000');
+    await reason.fill('admin-e2e bonus');
+    await d.getByRole('button', { name: 'Davom etish' }).click();
+    await d.getByRole('button', { name: /Ha, balansni to'ldirish/ }).click();
+    await toast("Balans to'ldirildi");
+    await d.getByText('admin-e2e bonus').first().waitFor({ timeout: 10000 }); // in the history
+    await d.getByRole('radio', { name: 'Yechib olish' }).click();
+    await amount.fill('90000000');
+    await reason.fill('admin-e2e too much');
+    await d.getByRole('button', { name: 'Davom etish' }).click();
+    await d.getByText(/noldan pastga tushmaydi|dan oshmasin/).first().waitFor({ timeout: 5000 });
+    await amount.fill('2000');
+    await reason.fill('admin-e2e correction');
+    await d.getByRole('button', { name: 'Davom etish' }).click();
+    await d.getByRole('button', { name: /Ha, balansdan yechish/ }).click();
+    await toast('Balansdan yechildi');
+    await d.getByText('admin-e2e correction').first().waitFor({ timeout: 10000 });
+    await p.keyboard.press('Escape');
+  });
 
   // ---- hosting
   await step('hosting: listed with the customer', async () => {
@@ -452,8 +478,15 @@ req "$ADMIN_ORIGIN" GET "/api/v1/billing/invoices/$INV_B" "${CH[@]}" > /dev/null
 check "order B invoice paid by staff" paid "$(json .status)"
 check "order B active" active "$(sql billing_db "select status from billing_subscription where id='$SUB_B'")"
 check "top-up approved" approved "$(sql billing_db "select status from billing_deposit where id='$DEP'")"
-check "balance credited 50000" "$((BALANCE_BEFORE + 50000))" \
+check "balance: +50000 top-up, +12000 and -2000 by hand" "$((BALANCE_BEFORE + 60000))" \
   "$(sql billing_db "select floor(balance)::int from billing_wallet where user_id='$USER_ID'")"
+check "manual adjustments in the ledger, signed by the staff member" \
+  "12000.00 admin-e2e bonus|-2000.00 admin-e2e correction" \
+  "$(sql billing_db "select string_agg(amount || ' ' || description, '|' order by created_at)
+    from billing_wallettransaction where user_id='$USER_ID' and kind='adjustment' and created_by='$STAFF_ID'")"
+code=$(req "$MY_ORIGIN" POST "/api/v1/billing/wallets/$USER_ID/adjust" "${CH[@]}" -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: e2e-customer' -d '{"direction":"credit","amount":"1000","reason":"self"}')
+check "a customer cannot adjust a balance" 403 "$code"
 check "ticket has the staff answer" 1 \
   "$(sql support_db "select count(*) from ticket_messages where ticket_id='$TICKET' and author_role='staff'")"
 check "customer active again" t "$(sql auth_db "select is_active from accounts_user where id='$USER_ID'")"

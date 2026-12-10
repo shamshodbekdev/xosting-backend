@@ -199,6 +199,7 @@ BILLING_SUSPEND_GRACE_DAYS = env_int("BILLING_SUSPEND_GRACE_DAYS", 5)
 # --- Wallet (prepaid balance) -----------------------------------------------------
 WALLET_MIN_DEPOSIT = Decimal(env("WALLET_MIN_DEPOSIT", "1000"))
 WALLET_MAX_DEPOSIT = Decimal(env("WALLET_MAX_DEPOSIT", "50000000"))
+WALLET_MAX_ADJUSTMENT = Decimal(env("WALLET_MAX_ADJUSTMENT", "50000000"))
 WALLET_RECEIPT_MAX_BYTES = env_int("WALLET_RECEIPT_MAX_MB", 5) * 1024 * 1024
 # Online top-ups go through the provider matching the chosen method; when that
 # provider is disabled, this aggregator (CHECKOUT.UZ) is used instead.

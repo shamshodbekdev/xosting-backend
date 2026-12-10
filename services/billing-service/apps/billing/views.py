@@ -10,6 +10,7 @@ from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.notices import customers
 from apps.payments import services as payments
 from apps.payments.providers.base import ProviderError, ProviderMisconfigured
 
@@ -40,6 +41,8 @@ from .serializers import (
     RecordPaymentSerializer,
     SubscribeSerializer,
     SubscriptionSerializer,
+    WalletAdjustmentSerializer,
+    WalletAdjustSerializer,
     WalletSerializer,
     WalletTransactionSerializer,
     is_card_transfer,
@@ -401,6 +404,62 @@ class WalletListView(generics.ListAPIView):
         if ids := [i for i in self.request.query_params.get("user_id", "").split(",") if i]:
             queryset = queryset.filter(user_id__in=ids)
         return queryset
+
+
+class ServiceUnavailable(APIException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_code = "service_unavailable"
+    default_detail = "Customer records are unavailable; try again."
+
+
+class WalletAdjustView(APIView):
+    """Staff: credit or debit a customer's balance by hand (``Idempotency-Key`` required).
+
+    Every adjustment is a ledger line the customer sees (the reason is its text), carries
+    the staff member's id, and is announced on the staff notice bot."""
+
+    permission_classes = [IsStaff]
+
+    @extend_schema(
+        request=WalletAdjustSerializer,
+        responses={201: WalletAdjustmentSerializer, 200: WalletAdjustmentSerializer},
+        parameters=[
+            OpenApiParameter("Idempotency-Key", str, OpenApiParameter.HEADER, required=True)
+        ],
+    )
+    def post(self, request, user_id) -> Response:
+        idempotency_key = request.headers.get("Idempotency-Key", "").strip()
+        if not idempotency_key or len(idempotency_key) > 64:
+            raise ValidationError({"Idempotency-Key": "This header is required (max 64)."})
+        serializer = WalletAdjustSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            customer = customers.lookup(str(user_id))
+        except customers.LookupFailed as exc:
+            raise ServiceUnavailable() from exc
+        if not customer.found:
+            raise NotFound("No such customer.")
+        try:
+            result = wallet.adjust_balance(
+                str(user_id),
+                amount=serializer.signed_amount(),
+                reason=serializer.validated_data["reason"],
+                staff_id=str(request.user.id),
+                staff_email=str(request.user.token.get("email", "")),
+                idempotency_key=idempotency_key,
+            )
+        except wallet.InsufficientFunds as exc:
+            raise InsufficientFundsError(
+                "The balance is too low for this debit (it cannot go below zero)."
+            ) from exc
+        except services.BillingError as exc:
+            raise ValidationError({"amount": str(exc)}) from exc
+        data = WalletAdjustmentSerializer(
+            {"entry": result.entry, "wallet": wallet.get_wallet(str(user_id))}
+        ).data
+        return Response(
+            data, status=status.HTTP_201_CREATED if result.created else status.HTTP_200_OK
+        )
 
 
 def _start_topup_checkout(deposit: Deposit):

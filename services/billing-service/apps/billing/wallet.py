@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import secrets
+import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -72,6 +74,7 @@ def _post(
     deposit: Deposit | None = None,
     invoice: Invoice | None = None,
     created_by: str | None = None,
+    idempotency_key: str | None = None,
 ) -> WalletTransaction:
     """Apply ``amount`` (signed) to a *locked* wallet and record the ledger line."""
     new_balance = wallet.balance + amount
@@ -89,7 +92,80 @@ def _post(
         deposit=deposit,
         invoice=invoice,
         created_by=created_by,
+        idempotency_key=idempotency_key,
     )
+
+
+# ------------------------------------------------------------- adjustments ---
+
+
+@dataclass(frozen=True)
+class AdjustmentResult:
+    entry: WalletTransaction
+    created: bool
+
+
+def adjust_balance(
+    user_id: str,
+    *,
+    amount: Decimal,
+    reason: str,
+    staff_id: str,
+    idempotency_key: str,
+    staff_email: str = "",
+) -> AdjustmentResult:
+    """Staff credit (``amount`` > 0) or debit (< 0) a customer's balance by hand.
+
+    The reason is the ledger line the customer sees. A debit never takes the balance
+    below zero. Repeating a request with the same ``idempotency_key`` returns the line
+    the first one posted instead of posting again.
+    """
+    reason = " ".join(reason.split())
+    if not reason:
+        raise services.BillingError("A reason is required.")
+    if amount == 0:
+        raise services.BillingError("The amount must not be zero.")
+    if abs(amount) > settings.WALLET_MAX_ADJUSTMENT:
+        raise services.BillingError(
+            f"The amount must not exceed {settings.WALLET_MAX_ADJUSTMENT} in one adjustment."
+        )
+    key = f"adjust:{staff_id}:{idempotency_key}"[:80]
+    if existing := WalletTransaction.objects.filter(idempotency_key=key).first():
+        if existing.user_id != uuid.UUID(str(user_id)) or existing.amount != amount:
+            raise services.BillingError("This Idempotency-Key was used for another adjustment.")
+        return AdjustmentResult(existing, created=False)
+    try:
+        with transaction.atomic():
+            wallet = _locked_wallet(user_id)
+            entry = _post(
+                wallet,
+                kind=WalletTransaction.Kind.ADJUSTMENT,
+                amount=amount,
+                description=reason[:255],
+                created_by=staff_id,
+                idempotency_key=key,
+            )
+            publish_event(
+                "wallet.adjusted",
+                user_id=str(user_id),
+                payload={
+                    "transaction_id": str(entry.id),
+                    "amount": str(entry.amount),
+                    "balance_after": str(entry.balance_after),
+                    "currency": entry.currency,
+                    "reason": entry.description,
+                    "staff_id": staff_id,
+                    "staff_email": staff_email,
+                },
+            )
+    except IntegrityError:
+        # a concurrent request with the same key won the race
+        return AdjustmentResult(WalletTransaction.objects.get(idempotency_key=key), created=False)
+    logger.info(
+        "balance adjusted",
+        extra={"user_id": str(user_id), "amount": str(amount), "staff_id": staff_id},
+    )
+    return AdjustmentResult(entry, created=True)
 
 
 # ---------------------------------------------------------------- deposits ---
