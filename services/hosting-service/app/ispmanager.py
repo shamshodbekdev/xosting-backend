@@ -209,10 +209,21 @@ class ISPManagerClient:
 
     # ---- web domains ---------------------------------------------------------
     async def create_web_domain(
-        self, domain: str, owner: str, email: str, aliases: list[str] | None = None
+        self,
+        domain: str,
+        owner: str,
+        email: str,
+        aliases: list[str] | None = None,
+        php_version: str = "",
     ) -> None:
-        """The account's site. ``aliases`` default to ``www.<domain>``."""
+        """The account's site. ``aliases`` default to ``www.<domain>``; ``php_version``
+        ("7.4") runs it on that PHP (LSAPI) instead of ISPmanager's newest."""
         names = [f"www.{domain}"] if aliases is None else aliases
+        php = (
+            {"php": "on", "php_mode": "php_mode_lsapi", "php_lsapi_version": php_version}
+            if php_version
+            else {}
+        )
         # HTTPS from the start with a self-signed stand-in; certificates.py replaces it
         # with Let's Encrypt as soon as the names point at this server
         await self.call(
@@ -230,6 +241,7 @@ class ISPManagerClient:
             srv_cache="on",
             expire_times="expire_times_d",
             expire_period="7",
+            **php,
         )
 
     async def redirect_to_https(self, owner: str, domain: str) -> None:

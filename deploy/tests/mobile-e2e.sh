@@ -148,8 +148,10 @@ check "delete"                              200 "$(req POST "$P/files/delete" "$
 echo "== sites"
 SITE="${SITE:-e2e-$TS.example.com}"
 check "list"                                200 "$(req GET "$P/sites" "${H[@]}")"
+check "the hosting's own site runs PHP 7.4"  "7.4" "$(json '.items[0].php_version' | cut -d. -f1,2)"
 check "create"                              201 "$(req POST "$P/sites" "${H[@]}" "${JS[@]}" -d "{\"name\":\"$SITE\"}")"
 check "details"                             200 "$(req GET "$P/sites/$SITE" "${H[@]}")"
+check "a new site runs PHP 7.4 by default"   "7.4" "$(json .php_version)"
 OTHER=$(json '[.php_versions[]?.key] | map(select(. != "'"$(json .php_version)"'")) | first // empty')
 if [ -n "$OTHER" ]; then
   check "change PHP to $OTHER"              200 "$(req PATCH "$P/sites/$SITE" "${H[@]}" "${JS[@]}" -d "{\"php_version\":\"$OTHER\"}")"

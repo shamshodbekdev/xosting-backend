@@ -78,6 +78,7 @@ async def provision_account(state: Any, account_id: uuid.UUID, password: str) ->
                     owner=account.panel_username,
                     email=f"webmaster@{account.domain}",
                     aliases=site_aliases(account),
+                    php_version=settings.default_php_version,
                 )
             except ISPManagerError as exc:
                 if not exc.already_exists:

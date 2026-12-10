@@ -60,6 +60,8 @@ def test_site_is_created_with_https(client, staff_headers, customer_id, ispmanag
     site = next(c for c in ispmanager.calls if c["func"] == "webdomain.edit")
     assert (site["secure"], site["ssl_cert"]) == ("on", "selfsigned")
     assert (site["srv_gzip"], site["srv_cache"], site["expire_period"]) == ("on", "on", "7")
+    # PHP 7.4 unless the customer changes it (ISPmanager would pick the newest)
+    assert (site["php_mode"], site["php_lsapi_version"]) == ("php_mode_lsapi", "7.4")
 
 
 def test_off_without_server_ip(client, staff_headers, customer_id, ispmanager, dns):

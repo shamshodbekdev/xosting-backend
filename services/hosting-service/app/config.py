@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     # its DNS points here. Empty = no automatic certificates.
     hosting_server_ip: str = ""
     certificates_check_seconds: int = 300
+    # PHP of a new account's site (ISPmanager would pick the newest); the customer can
+    # change it. Empty = ISPmanager's choice.
+    default_php_version: str = "7.4"
     # the panel as customers' browsers reach it (one-click login); empty = ispmanager_url
     panel_public_url: str = ""
 
