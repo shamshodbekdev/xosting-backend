@@ -10,7 +10,8 @@
 #   SHOTS=<dir> deploy/tests/mobile-e2e.sh      then the app in a phone browser: sign-in
 #                                               through auth.xosting.net, every page in both
 #                                               themes (screenshots, console errors, failed
-#                                               requests, horizontal overflow)
+#                                               requests, horizontal overflow) and the
+#                                               "Mobile panel" button on my.xosting.net
 #
 # Creates one customer (e2e-mobile-*@example.com) and deletes it, its ISPmanager user and
 # every record at the end (KEEP=1 keeps it).
@@ -261,6 +262,22 @@ const pages = ['', '/files', '/files?path=%2Fwww', '/sites', '/sites/' + E.SITE,
   await p.waitForTimeout(500);
   await p.screenshot({ path: '/out/dark-files-create-sheet.png' });
 
+  // my.xosting.net: the hosting card opens this hosting in the mobile panel
+  await p.goto(E.MY + '/dashboard/services', { waitUntil: 'networkidle' });
+  const mobile = p.getByRole('link', { name: /mobil panel|mobile panel/i }).first();
+  if (await mobile.count() === 0) problems.push('no mobile panel button on my.xosting.net');
+  else {
+    const href = await mobile.getAttribute('href');
+    if (href !== E.M + '/a/' + E.ACC) problems.push('mobile panel button goes to ' + href);
+    const [tab] = await Promise.all([ctx.waitForEvent('page'), mobile.click()]);
+    await tab.waitForLoadState('networkidle');
+    await tab.getByText(/Assalomu alaykum|Hello|Здравствуйте/).first().waitFor({ timeout: 15000 })
+      .then(() => console.log('  ok    my.xosting.net button opens this hosting in the mobile panel'))
+      .catch(() => problems.push('mobile panel tab did not open the hosting: ' + tab.url()));
+    await p.screenshot({ path: '/out/my-services-mobile-button.png' });
+    await tab.close();
+  }
+
   // sign out ends the session
   await p.goto(E.M + '/a/' + E.ACC + '/more', { waitUntil: 'networkidle' });
   watching = false; // after sign out the refresh call is expected to fail
@@ -277,7 +294,7 @@ const pages = ['', '/files', '/files?path=%2Fwww', '/sites', '/sites/' + E.SITE,
 })().catch((e) => { console.log('  FAIL  ' + e.message); process.exit(1); });
 JS
   if docker run --rm --network host -v "$WORK:/w" -v "$(readlink -f "$SHOTS"):/out" -w /w \
-      -e M="$M" -e AUTH="$AUTH_ORIGIN" -e EMAIL="$EMAIL" -e PASSWORD="$PASSWORD" -e ACC="$ACC" -e SITE="$SITE" \
+      -e M="$M" -e MY="${MY_ORIGIN:-https://my.xosting.net}" -e AUTH="$AUTH_ORIGIN" -e EMAIL="$EMAIL" -e PASSWORD="$PASSWORD" -e ACC="$ACC" -e SITE="$SITE" \
       "$PLAYWRIGHT_IMAGE" sh -c 'npm i -s playwright@1.58.0 > /dev/null 2>&1 && node ui.js' < /dev/null; then
     ok "phone browser: no problems (screenshots in $SHOTS)"
   else
