@@ -243,6 +243,17 @@ const pages = ['', '/files', '/files?path=%2Fwww', '/sites', '/sites/' + E.SITE,
   watching = true;
   console.log('  ok    signed in and landed on ' + new URL(p.url()).pathname);
 
+  // the Files tab opens the sites folder (www), where the site's folder is
+  await p.goto(E.M + '/a/' + E.ACC + '/files', { waitUntil: 'networkidle' });
+  await p.getByText(E.SITE, { exact: true }).first().waitFor({ timeout: 10000 })
+    .then(() => console.log('  ok    Files opens in www, the site folder is listed'))
+    .catch(() => problems.push('Files tab does not open in www'));
+  await p.getByRole('navigation', { name: 'Path' }).getByRole('button').first().click();
+  await p.waitForLoadState('networkidle');
+  await p.getByText('www', { exact: true }).first().waitFor({ timeout: 10000 })
+    .then(() => console.log('  ok    the home button still opens the home folder'))
+    .catch(() => problems.push('home breadcrumb does not open the home folder: ' + p.url()));
+
   for (const theme of ['light', 'dark']) {
     await ctx.addCookies([{ name: 'xosting-theme', value: theme, domain: '.xosting.net', path: '/' }]);
     for (const path of pages) {
