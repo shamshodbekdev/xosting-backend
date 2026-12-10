@@ -6,7 +6,11 @@
 # Also checks what must be refused: no token, someone else's account, paths outside the
 # home directory, protected folders.
 #
-#   deploy/tests/mobile-e2e.sh          (root on the ISPmanager host)
+#   deploy/tests/mobile-e2e.sh                  API only
+#   SHOTS=<dir> deploy/tests/mobile-e2e.sh      then the app in a phone browser: sign-in
+#                                               through auth.xosting.net, every page in both
+#                                               themes (screenshots, console errors, failed
+#                                               requests, horizontal overflow)
 #
 # Creates one customer (e2e-mobile-*@example.com) and deletes it, its ISPmanager user and
 # every record at the end (KEEP=1 keeps it).
@@ -18,6 +22,7 @@ M="${MOBILE:-https://m.xosting.net}"
 AUTH_ORIGIN="${AUTH_ORIGIN:-https://auth.xosting.net}"
 MGR=/usr/local/mgr5/sbin/mgrctl
 DC=(deploy/xostingctl compose)
+PLAYWRIGHT_IMAGE="${PLAYWRIGHT_IMAGE:-mcr.microsoft.com/playwright:v1.58.0-noble}"
 
 WORK="$(mktemp -d)"
 PASS=0; FAIL=0
@@ -201,6 +206,82 @@ n=$(json '.items | length')
 [ "$n" -ge 10 ] && ok "activity recorded ($n events)" || bad "activity recorded" "$n events"
 check "usage history"                       200 "$(req GET "$I/usage/history?days=30" "${H[@]}")"
 check "someone else's activity is hidden"   404 "$(req GET "$M/api/insights/v1/accounts/00000000-0000-0000-0000-000000000001/activity" "${H[@]}")"
+
+if [ -n "${SHOTS:-}" ]; then
+  echo "== phone browser"
+  mkdir -p "$SHOTS"
+  # something to look at: a site, a folder, a database and a cron job
+  req POST "$P/sites" "${H[@]}" "${JS[@]}" -d "{\"name\":\"$SITE\"}" > /dev/null
+  req POST "$P/files/mkdir" "${H[@]}" "${JS[@]}" -d '{"path":"/www/'"$SITE"'/assets"}' > /dev/null
+  req PUT "$P/files/content" "${H[@]}" "${JS[@]}" -d '{"path":"/www/'"$SITE"'/index.php","content":"<?php phpinfo();\n"}' > /dev/null
+  req POST "$P/databases" "${H[@]}" "${JS[@]}" -d "{\"name\":\"blog\",\"password\":\"$DBPW\"}" > /dev/null
+  req POST "$P/cron" "${H[@]}" "${JS[@]}" -d '{"command":"php ~/www/'"$SITE"'/artisan schedule:run","schedule":"* * * * *","description":"Laravel"}' > /dev/null
+  cat > "$WORK/ui.js" <<'JS'
+const { chromium, devices } = require('playwright');
+const E = process.env;
+const pages = ['', '/files', '/files?path=%2Fwww', '/sites', '/sites/' + E.SITE, '/databases', '/ftp', '/cron', '/mail', '/activity', '/more'];
+(async () => {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ ...devices['iPhone 13'], locale: 'uz-UZ' });
+  const p = await ctx.newPage();
+  const problems = [];
+  let watching = false; // signed out, the refresh call answers 401 by design
+  p.on('console', (m) => watching && m.type() === 'error' && problems.push('console: ' + m.text().slice(0, 200)));
+  p.on('pageerror', (e) => problems.push('page error: ' + e.message.slice(0, 200)));
+  p.on('response', (r) => watching && r.status() >= 400 && r.url().includes('/api/') && problems.push(`${r.status()} ${r.url()} (on ${p.url()})`));
+
+  // signed out: a welcome screen whose button goes to auth.xosting.net and back
+  await p.goto(E.M + '/', { waitUntil: 'networkidle' });
+  await Promise.all([p.waitForURL((u) => u.href.startsWith(E.AUTH), { timeout: 15000 }), p.getByRole('button', { name: /kirish/i }).or(p.getByRole('link', { name: /kirish/i })).first().click()]);
+  await p.waitForLoadState('networkidle');
+  if (!decodeURIComponent(p.url()).includes(E.M)) problems.push('sign-in page does not return to the panel: ' + p.url());
+  await p.fill('input[type=email]', E.EMAIL);
+  await p.fill('input[type=password]', E.PASSWORD);
+  await Promise.all([p.waitForURL((u) => u.href.startsWith(E.M + '/a/'), { timeout: 30000 }), p.keyboard.press('Enter')]);
+  await p.waitForLoadState('networkidle');
+  watching = true;
+  console.log('  ok    signed in and landed on ' + new URL(p.url()).pathname);
+
+  for (const theme of ['light', 'dark']) {
+    await ctx.addCookies([{ name: 'xosting-theme', value: theme, domain: '.xosting.net', path: '/' }]);
+    for (const path of pages) {
+      await p.goto(E.M + '/a/' + E.ACC + path, { waitUntil: 'networkidle' });
+      await p.waitForTimeout(400);
+      const wide = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      if (wide > 1) problems.push(`${theme} ${path || '/'}: ${wide}px horizontal overflow`);
+      const name = (path || '/home').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
+      await p.screenshot({ path: `/out/${theme}-${name}.png`, fullPage: true });
+    }
+  }
+  // the create sheet in the file manager
+  await p.goto(E.M + '/a/' + E.ACC + '/files', { waitUntil: 'networkidle' });
+  await p.getByRole('button', { name: /yaratish|create/i }).first().click().catch(() => problems.push('no create button in files'));
+  await p.waitForTimeout(500);
+  await p.screenshot({ path: '/out/dark-files-create-sheet.png' });
+
+  // sign out ends the session
+  await p.goto(E.M + '/a/' + E.ACC + '/more', { waitUntil: 'networkidle' });
+  watching = false; // after sign out the refresh call is expected to fail
+  await p.getByRole('button', { name: /chiqish|sign out/i }).click();
+  await p.waitForTimeout(1500);
+  await p.goto(E.M + '/', { waitUntil: 'networkidle' });
+  if (await p.getByRole('button', { name: /kirish/i }).or(p.getByRole('link', { name: /kirish/i })).count() === 0) problems.push('still signed in after sign out: ' + p.url());
+  else console.log('  ok    sign out ends the session');
+
+  await b.close();
+  for (const x of problems) console.log('  FAIL  ' + x);
+  console.log(`  ui problems: ${problems.length}`);
+  process.exit(problems.length ? 1 : 0);
+})().catch((e) => { console.log('  FAIL  ' + e.message); process.exit(1); });
+JS
+  if docker run --rm --network host -v "$WORK:/w" -v "$(readlink -f "$SHOTS"):/out" -w /w \
+      -e M="$M" -e AUTH="$AUTH_ORIGIN" -e EMAIL="$EMAIL" -e PASSWORD="$PASSWORD" -e ACC="$ACC" -e SITE="$SITE" \
+      "$PLAYWRIGHT_IMAGE" sh -c 'npm i -s playwright@1.58.0 > /dev/null 2>&1 && node ui.js' < /dev/null; then
+    ok "phone browser: no problems (screenshots in $SHOTS)"
+  else
+    bad "phone browser" "see the lines above"
+  fi
+fi
 
 echo
 echo "passed $PASS, failed $FAIL"
