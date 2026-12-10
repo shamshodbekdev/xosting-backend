@@ -30,10 +30,11 @@ PASS=0; FAIL=0
 ok()   { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
 bad()  { FAIL=$((FAIL + 1)); printf '  FAIL  %s  (%s)\n' "$1" "${2:-}"; }
 # check NAME WANT GOT
-check() { [ "$2" = "$3" ] && ok "$1" || bad "$1" "want $2, got $3: $(head -c 300 "$WORK/body" 2>/dev/null)"; }
+check() { [ "$2" = "$3" ] && ok "$1" || bad "$1" "want $2, got $3: $(head -c 300 "$WORK/body" 2>/dev/null)$(cat "$WORK/curl.err" 2>/dev/null)"; }
 req() {
   local method="$1" url="$2"; shift 2
-  curl -sS -o "$WORK/body" -w '%{http_code}' -X "$method" "$url" -H "Origin: $M" "$@"
+  : > "$WORK/body"  # a request that never completes must not show the previous answer
+  curl -sS -o "$WORK/body" -w '%{http_code}' -X "$method" "$url" -H "Origin: $M" "$@" 2> "$WORK/curl.err"
 }
 json() { jq -r "$1" "$WORK/body"; }
 sql() { "${DC[@]}" exec -T postgres psql -U postgres -d "$1" -v ON_ERROR_STOP=1 -Atc "$2" < /dev/null; }
@@ -220,7 +221,7 @@ if [ -n "${SHOTS:-}" ]; then
   cat > "$WORK/ui.js" <<'JS'
 const { chromium, devices } = require('playwright');
 const E = process.env;
-const pages = ['', '/files', '/files?path=%2Fwww', '/sites', '/sites/' + E.SITE, '/databases', '/ftp', '/cron', '/mail', '/activity', '/more'];
+const pages = ['', '/files', '/files?path=%2F', '/sites', '/sites/' + E.SITE, '/databases', '/ftp', '/cron', '/mail', '/webhook', '/activity', '/more'];
 (async () => {
   const b = await chromium.launch();
   const ctx = await b.newContext({ ...devices['iPhone 13'], locale: 'uz-UZ' });
@@ -272,6 +273,27 @@ const pages = ['', '/files', '/files?path=%2Fwww', '/sites', '/sites/' + E.SITE,
   await p.getByRole('button', { name: /yaratish|create/i }).first().click().catch(() => problems.push('no create button in files'));
   await p.waitForTimeout(500);
   await p.screenshot({ path: '/out/dark-files-create-sheet.png' });
+
+  // Telegram webhook: the token goes to api.telegram.org only (a well-formed fake one here)
+  const fake = '123456789:AAFakeTokenForTheMobileE2eCheck_0000';
+  const leaks = [];
+  const spy = (r) => { if (r.url().includes(fake) && !r.url().startsWith('https://api.telegram.org/')) leaks.push(r.url()); if ((r.postData() || '').includes(fake)) leaks.push('body to ' + r.url()); };
+  p.on('request', spy);
+  await p.goto(E.M + '/a/' + E.ACC + '/webhook', { waitUntil: 'networkidle' });
+  watching = false; // Telegram answers 401 to the fake token, which the browser logs
+  await p.fill('input[type=password]', fake);
+  const [tg] = await Promise.all([
+    p.waitForResponse((r) => r.url().startsWith('https://api.telegram.org/bot' + fake + '/'), { timeout: 15000 }),
+    p.getByRole('button', { name: /botni ulash|connect bot/i }).click(),
+  ]);
+  await p.getByText(/Telegram bu tokenni qabul qilmadi|did not accept this token/).first().waitFor({ timeout: 15000 })
+    .then(() => console.log(`  ok    webhook: Telegram answered ${tg.status()} straight to the phone, error shown`))
+    .catch(() => problems.push('webhook: no error shown for a rejected token'));
+  await p.screenshot({ path: '/out/webhook-rejected-token.png' });
+  p.off('request', spy);
+  watching = true;
+  if (leaks.length) problems.push('bot token sent elsewhere: ' + leaks.join(', '));
+  else console.log('  ok    webhook: the bot token went to api.telegram.org only');
 
   // my.xosting.net: the hosting card opens this hosting in the mobile panel
   await p.goto(E.MY + '/dashboard/services', { waitUntil: 'networkidle' });
