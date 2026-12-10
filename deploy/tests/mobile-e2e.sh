@@ -172,6 +172,20 @@ check "listed"                              200 "$(req GET "$P/databases" "${H[@
 [ "$(json '[.items[] | select(.name == "'"$DB"'")] | length')" = 1 ] && ok "database in the list" || bad "database in the list"
 check "change password"                     204 "$(req POST "$P/databases/$DB/password" "${H[@]}" "${JS[@]}" -d "{\"password\":\"N$DBPW\"}")"
 check "weak password rejected"              400 "$(req POST "$P/databases" "${H[@]}" "${JS[@]}" -d '{"name":"weak","password":"123"}')"
+# phpMyAdmin: a one-time link, redeemed without a token, signs in on the server
+check "phpMyAdmin link"                     200 "$(req POST "$P/databases/$DB/phpmyadmin" "${H[@]}")"
+LINK=$(json .url)
+if grep -q "$DBPW" "$WORK/body"; then bad "phpMyAdmin link carries no password"; else ok "phpMyAdmin link carries no password"; fi
+PMA_JAR="$WORK/pma.jar"; rm -f "$PMA_JAR"
+LOC=$(curl -sS -o /dev/null -c "$PMA_JAR" -w '%{redirect_url}' "$M$LINK")
+case "$LOC" in *"/dbadmin/index.php"*"db=$DB"*) ok "the link signs in and opens the database" ;; *) bad "the link signs in" "$LOC" ;; esac
+grep -q "pmaAuth-1" "$PMA_JAR" && ok "phpMyAdmin session cookie set" || bad "phpMyAdmin session cookie set"
+curl -sS -b "$PMA_JAR" -o "$WORK/pma.html" "$LOC"
+grep -q "$DB" "$WORK/pma.html" && ! grep -q 'id="input_username"' "$WORK/pma.html" \
+  && ok "phpMyAdmin shows the database, signed in" || bad "phpMyAdmin shows the database"
+AGAIN=$(curl -sS -o /dev/null -w '%{redirect_url}' "$M$LINK")
+case "$AGAIN" in *"dbadmin=expired"*) ok "the link works once" ;; *) bad "the link works once" "$AGAIN" ;; esac
+check "phpMyAdmin link needs a token"       401 "$(curl -sS -o "$WORK/body" -w '%{http_code}' -X POST "$M/api/panel/v1/accounts/$ACC/databases/$DB/phpmyadmin" -H "Origin: $M")"
 check "delete"                              204 "$(req DELETE "$P/databases/$DB" "${H[@]}")"
 
 echo "== ftp"
