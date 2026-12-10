@@ -165,6 +165,29 @@ check "a bad domain is rejected"            400 "$(req POST "$P/sites" "${H[@]}"
 check "suspend"                             204 "$(req POST "$P/sites/$SITE/suspend" "${H[@]}")"
 check "resume"                              204 "$(req POST "$P/sites/$SITE/resume" "${H[@]}")"
 
+echo "== ssl"
+check "overview"                            200 "$(req GET "$P/ssl" "${H[@]}")"
+[ "$(json '[.sites[] | select(.name == "'"$SITE"'")] | length')" = 1 ] && ok "the site is listed" || bad "the site is listed"
+grep -q "PRIVATE" "$WORK/body" && bad "no key in the overview" || ok "no key in the overview"
+check "Let's Encrypt refused while DNS points elsewhere" 409 "$(req POST "$P/ssl/letsencrypt" "${H[@]}" "${JS[@]}" -d "{\"site\":\"$SITE\"}")"
+check "  ... saying so"                     dns_not_pointing "$(json .error.code)"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$WORK/own.key" -out "$WORK/own.crt" -days 30 -subj "/CN=$SITE" -addext "subjectAltName=DNS:$SITE,DNS:www.$SITE" 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$WORK/other.key" -out "$WORK/other.crt" -days 30 -subj "/CN=$SITE" 2>/dev/null
+own() { jq -n --rawfile c "$WORK/own.crt" --rawfile k "$1" --arg s "$SITE" '{certificate:$c, key:$k, site:$s, name:"e2e_own"}'; }
+check "a key that does not match is refused" 400 "$(req POST "$P/ssl/certificates" "${H[@]}" "${JS[@]}" -d "$(own "$WORK/other.key")")"
+check "  ... on the key field"              mismatch "$(json .error.details.key)"
+check "own certificate uploaded and put on the site" 201 "$(req POST "$P/ssl/certificates" "${H[@]}" "${JS[@]}" -d "$(own "$WORK/own.key")")"
+grep -q "PRIVATE" "$WORK/body" && bad "the key is not echoed" || ok "the key is not echoed"
+req GET "$P/ssl" "${H[@]}" > /dev/null
+check "the site uses it"                    e2e_own "$(json '.sites[] | select(.name == "'"$SITE"'") | .certificate')"
+check "a certificate in use cannot be deleted" 409 "$(req DELETE "$P/ssl/certificates/e2e_own" "${H[@]}")"
+spare=$(jq -n --rawfile c "$WORK/own.crt" --rawfile k "$WORK/own.key" '{certificate:$c, key:$k, name:"e2e_spare"}')
+check "a certificate kept for later"        201 "$(req POST "$P/ssl/certificates" "${H[@]}" "${JS[@]}" -d "$spare")"
+check "put on the site"                     204 "$(req POST "$P/ssl/certificates/e2e_spare/assign" "${H[@]}" "${JS[@]}" -d "{\"site\":\"$SITE\"}")"
+req GET "$P/ssl" "${H[@]}" > /dev/null
+check "the site switched to it"             e2e_spare "$(json '.sites[] | select(.name == "'"$SITE"'") | .certificate')"
+check "the now unused one deleted"          204 "$(req DELETE "$P/ssl/certificates/e2e_own" "${H[@]}")"
+
 echo "== databases"
 DBPW="Db-$(openssl rand -hex 10)A1"
 check "create"                              201 "$(req POST "$P/databases" "${H[@]}" "${JS[@]}" -d "{\"name\":\"shop\",\"password\":\"$DBPW\"}")"
@@ -237,7 +260,7 @@ if [ -n "${SHOTS:-}" ]; then
   cat > "$WORK/ui.js" <<'JS'
 const { chromium, devices } = require('playwright');
 const E = process.env;
-const pages = ['', '/files', '/files?path=%2F', '/sites', '/sites/' + E.SITE, '/databases', '/ftp', '/cron', '/mail', '/webhook', '/activity', '/more'];
+const pages = ['', '/files', '/files?path=%2F', '/sites', '/sites/' + E.SITE, '/databases', '/ftp', '/cron', '/mail', '/webhook', '/ssl', '/activity', '/more'];
 (async () => {
   const b = await chromium.launch();
   const ctx = await b.newContext({ ...devices['iPhone 13'], locale: 'uz-UZ' });
