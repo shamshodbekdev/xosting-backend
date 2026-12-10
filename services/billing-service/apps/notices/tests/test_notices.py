@@ -306,15 +306,46 @@ def test_ticket_notices_carry_full_escaped_text(customer, customer_id):
     assert "Mijoz tiketga javob yozdi" in reply and "Rahmat &lt;3" in reply
 
 
-def test_test_customers_tickets_are_not_announced(monkeypatch, customer_id):
+def test_nothing_about_test_accounts_is_announced(fake_redis, monkeypatch, customer_id):
+    """Accounts on example.com are the automated tests': no notice of any kind."""
     bot = customers.Customer(
         user_id=customer_id, email="e2e-ui-1796838985@Example.com", full_name="Aziz Karimovich"
     )
     monkeypatch.setattr(customers, "lookup", lambda user_id: bot)
+
     for kind in ("support.ticket.created", "support.ticket.customer_replied"):
         payload = {"number": "8D39FF00", "subject": "Pochta sozlamalari", "body": "?"}
-        evt = _evt(kind, payload, user_id=customer_id)
-        assert render.render(evt) is None  # deliver_event sends nothing for an empty render
+        assert render.render(_evt(kind, payload, user_id=customer_id)) is None
+
+    deposit = _manual_deposit(customer_id)
+    assert render.render(_published(fake_redis, "deposit.created")) is None
+    wallet.approve_deposit(str(deposit.id), reviewer_id=str(uuid.uuid4()))
+    assert render.render(_published(fake_redis, "deposit.approved")) is None
+
+    plan = Plan.objects.create(
+        code="hosting-e2e",
+        name="E2E",
+        service_type="hosting",
+        price=Decimal("12000"),
+        period_months=1,
+    )
+    services.subscribe(customer_id, plan, resource_ref="e2e.uz")
+    assert render.render(_published(fake_redis, "subscription.created")) is None
+    overdue = {"invoice_id": str(uuid.uuid4()), "number": "X", "total": "1", "currency": "UZS"}
+    assert render.render(_evt("invoice.overdue", overdue, user_id=customer_id)) is None
+
+    email = "e2e-admin-cust-1796838985@example.com"
+    assert render.render(_evt("user.registered", {"email": email, "first_name": "E2E"})) is None
+    staff = {"email": "e2e-admin-staff-1@example.com", "role": "admin", "ip": "203.0.113.9"}
+    assert render.render(_evt("staff.logged_in", staff, user_id="s1")) is None
+    assert render.render(_evt("staff.created", {**staff, "actor_email": "a@x.uz"})) is None
+
+
+def test_real_customers_are_still_announced(customer, customer_id):
+    payload = {"number": "8D39FF00", "subject": "Pochta", "body": "?"}
+    assert render.render(_evt("support.ticket.created", payload, user_id=customer_id))
+    reg = {"email": "ali@example.com.uz", "first_name": "Ali"}  # only the exact domain is skipped
+    assert render.render(_evt("user.registered", reg)) is not None
 
 
 def test_trial_notices(fake_redis, customer, customer_id):

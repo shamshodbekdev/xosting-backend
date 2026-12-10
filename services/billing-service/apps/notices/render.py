@@ -103,6 +103,28 @@ def _numbers(deposit: Deposit) -> str:
     return text
 
 
+# ------------------------------------------------------------- test accounts ---
+
+# example.com is reserved (RFC 2606) and never a real mailbox: these are the accounts the
+# automated tests (deploy/tests/*.sh) create. Nothing they do is announced to staff.
+TEST_EMAIL_DOMAIN = "@example.com"
+
+
+class SkipNotice(Exception):
+    """The event belongs to a test account: no notice."""
+
+
+def _is_test_email(email: str | None) -> bool:
+    return bool(email) and email.strip().lower().endswith(TEST_EMAIL_DOMAIN)
+
+
+def _customer(user_id: str | None) -> customers.Customer:
+    customer = customers.lookup(user_id)
+    if _is_test_email(customer.email):
+        raise SkipNotice
+    return customer
+
+
 # ----------------------------------------------------------------- customers ---
 
 
@@ -131,7 +153,7 @@ def deposit_approved(evt: Event) -> str | None:
     deposit = _deposit(evt)
     if deposit is None:
         return None
-    customer = customers.lookup(str(deposit.user_id))
+    customer = _customer(str(deposit.user_id))
     entry = WalletTransaction.objects.filter(deposit=deposit).first()
     if entry is not None:
         balance = entry.balance_after
@@ -161,7 +183,7 @@ def deposit_created(evt: Event) -> str | None:
         return None
     if deposit.status != Deposit.Status.PENDING:
         return None  # already reviewed before the notice went out
-    customer = customers.lookup(str(deposit.user_id))
+    customer = _customer(str(deposit.user_id))
     lines = [
         *_large_banner(deposit.amount),
         "🧾 <b>Yangi chek tasdiqlashni kutyapti</b>",
@@ -188,7 +210,7 @@ def _deposit_closed(evt: Event, title: str, *, hint: str = "") -> str | None:
     deposit = _deposit(evt)
     if deposit is None:
         return None
-    customer = customers.lookup(str(deposit.user_id))
+    customer = _customer(str(deposit.user_id))
     reason = deposit.reject_reason or evt["payload"].get("reject_reason", "")
     lines = [
         title,
@@ -241,15 +263,6 @@ def card_transfer_unmatched(evt: Event) -> str:
 # ------------------------------------------------------------------- support ---
 
 
-# example.com is reserved (RFC 2606) and never a real mailbox: these are the customers the
-# automated tests (deploy/tests/*.sh) create. Their tickets must not alarm support staff.
-TEST_EMAIL_DOMAIN = "@example.com"
-
-
-def _is_test_customer(customer: customers.Customer) -> bool:
-    return customer.email.strip().lower().endswith(TEST_EMAIL_DOMAIN)
-
-
 def _ticket_head(evt: Event, title: str, customer: customers.Customer) -> list[str]:
     p = evt["payload"]
     return [
@@ -264,9 +277,7 @@ def _ticket_head(evt: Event, title: str, customer: customers.Customer) -> list[s
 
 
 def ticket_created(evt: Event) -> str | None:
-    customer = customers.lookup(evt.get("user_id"))
-    if _is_test_customer(customer):
-        return None
+    customer = _customer(evt.get("user_id"))
     lines = _ticket_head(evt, "🆘 <b>Yangi tiket</b>", customer)
     lines += [
         f"🕒 Vaqt: {when(evt.get('occurred_at'))}",
@@ -281,9 +292,7 @@ def ticket_created(evt: Event) -> str | None:
 
 def ticket_customer_replied(evt: Event) -> str | None:
     p = evt["payload"]
-    customer = customers.lookup(evt.get("user_id"))
-    if _is_test_customer(customer):
-        return None
+    customer = _customer(evt.get("user_id"))
     lines = [
         "💬 <b>Mijoz tiketga javob yozdi</b>",
         "",
@@ -311,7 +320,7 @@ def _subscription(evt: Event) -> Subscription | None:
 
 def _order_lines(evt: Event, sub: Subscription | None) -> list[str]:
     p = evt["payload"]
-    customer = customers.lookup(evt.get("user_id"))
+    customer = _customer(evt.get("user_id"))
     lines = list(_customer_lines(customer))
     if sub is not None:
         plan = sub.plan
@@ -417,7 +426,7 @@ def subscription_suspended(evt: Event) -> str:
 
 def invoice_overdue(evt: Event) -> str:
     p = evt["payload"]
-    customer = customers.lookup(evt.get("user_id"))
+    customer = _customer(evt.get("user_id"))
     invoice = (
         Invoice.objects.filter(pk=p.get("invoice_id")).first() if p.get("invoice_id") else None
     )
@@ -511,4 +520,13 @@ RENDERERS: dict[str, Callable[[Event], str | None]] = {
 
 def render(evt: Event) -> str | None:
     renderer = RENDERERS.get(evt.get("type", ""))
-    return renderer(evt) if renderer else None
+    if renderer is None:
+        return None
+    payload = evt.get("payload") or {}
+    # registrations and staff events carry the address; the rest resolve it in _customer
+    if _is_test_email(payload.get("email")) or _is_test_email(payload.get("actor_email")):
+        return None
+    try:
+        return renderer(evt)
+    except SkipNotice:
+        return None
