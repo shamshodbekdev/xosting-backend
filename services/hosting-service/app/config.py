@@ -48,7 +48,17 @@ class Settings(BaseSettings):
 
     # plan code (billing-service) -> ISPmanager preset (template)
     hosting_plan_presets: dict[str, str] = {
+        "hosting-nano": "nano",
+        "hosting-mini": "mini",
         "hosting-start": "start",
+        "hosting-plus": "plus",
+        "hosting-standard": "standard",
+        "hosting-smart": "smart",
+        "hosting-expert": "expert",
+        "hosting-max": "max",
+        "hosting-mega": "mega",
+        "hosting-ultra": "ultra",
+        # retired 2026-12-12: no longer sold, kept for the accounts still on them
         "hosting-business": "business",
         "hosting-premium": "premium",
         "hosting-ultimate": "ultimate",

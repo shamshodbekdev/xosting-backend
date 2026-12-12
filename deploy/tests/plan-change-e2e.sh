@@ -2,8 +2,8 @@
 # End-to-end test of hosting plan changes and of ending a terminated account's billing,
 # through the public HTTPS API exactly as my.xosting.net calls it, against the real panel:
 #
-#   upgrade:    start -> business: prorated "change" invoice, paid from the balance ->
-#               the ISPmanager account moves to the business preset (disk quota, sites,
+#   upgrade:    start -> standard: prorated "change" invoice, paid from the balance ->
+#               the ISPmanager account moves to the standard preset (disk quota, sites,
 #               mail, databases, CloudLinux CPU/RAM limits)
 #   downgrade:  blocked with the list of problems while the account uses more than the
 #               start plan allows (4 sites, start allows 3); allowed once it fits -> back on the
@@ -134,8 +134,8 @@ done
 check "account provisioned" active "${STATUS:-none}"
 check "panel preset" start "$(preset_of "$U")"
 
-echo "== upgrade start -> business"
-code=$(req GET "/api/v1/billing/subscriptions/$SUB/change-plan?plan_code=hosting-business" "${CH[@]}")
+echo "== upgrade start -> standard"
+code=$(req GET "/api/v1/billing/subscriptions/$SUB/change-plan?plan_code=hosting-standard" "${CH[@]}")
 check "quote" "200 upgrade true" "$code $(json .quote.direction) $(json .quote.fits)"
 AMOUNT=$(json '.quote.amount | tonumber')
 if [ "$AMOUNT" -gt 0 ]; then
@@ -144,32 +144,32 @@ else
   bad "amount $AMOUNT"
 fi
 code=$(req POST "/api/v1/billing/subscriptions/$SUB/change-plan" "${CH[@]}" -H 'Content-Type: application/json' \
-  -d '{"plan_code":"hosting-business"}')
-check "change requested" "200 change $AMOUNT.00 hosting-start hosting-business" \
+  -d '{"plan_code":"hosting-standard"}')
+check "change requested" "200 change $AMOUNT.00 hosting-start hosting-standard" \
   "$code $(json .invoice.kind) $(json '.invoice.total | tonumber') $(json .subscription.plan.code) $(json .subscription.pending_plan)"
 check "panel unchanged before payment" start "$(preset_of "$U")"
 code=$(req POST "/api/v1/billing/invoices/$(json .invoice.id)/pay-with-balance" "${CH[@]}")
 check "upgrade invoice paid" "200 paid" "$code $(json .status)"
-for _ in $(seq 60); do [ "$(preset_of "$U")" = business ] && break; sleep 2; done
-check "panel preset" business "$(preset_of "$U")"
-check "disk quota 25 GB" 25600 "$(user_limit "$U" limit_quota)"
-check "sites 10" 10 "$(user_limit "$U" limit_webdomains)"
-check "databases 10" 10 "$(user_limit "$U" limit_db)"
-check "CPU 125%" 125 "$(user_limit "$U" limit_cl_cpu)"
-check "RAM 1536 MB" 1536 "$(user_limit "$U" limit_cl_pmem)"
-check "LVE CPU applied" 125 "$(lvectl list-user 2>/dev/null | awk -v u="$U" '$1==u{print $2}' | head -1)"
+for _ in $(seq 60); do [ "$(preset_of "$U")" = standard ] && break; sleep 2; done
+check "panel preset" standard "$(preset_of "$U")"
+check "disk quota 20 GB" 20480 "$(user_limit "$U" limit_quota)"
+check "sites 8" 8 "$(user_limit "$U" limit_webdomains)"
+check "databases 8" 8 "$(user_limit "$U" limit_db)"
+check "CPU 100%" 100 "$(user_limit "$U" limit_cl_cpu)"
+check "RAM 1280 MB" 1280 "$(user_limit "$U" limit_cl_pmem)"
+check "LVE CPU applied" 100 "$(lvectl list-user 2>/dev/null | awk -v u="$U" '$1==u{print $2}' | head -1)"
 PLAN=""
 for _ in $(seq 30); do  # recorded after the panel change and the inode limit
   req GET /api/v1/hosting/accounts "${CH[@]}" > /dev/null
   PLAN=$(jq -r --arg s "$SUB" '.items[] | select(.subscription_id == $s) | .plan_code' "$WORK/body")
-  [ "$PLAN" = hosting-business ] && break
+  [ "$PLAN" = hosting-standard ] && break
   sleep 2
 done
-check "hosting account plan" hosting-business "$PLAN"
+check "hosting account plan" hosting-standard "$PLAN"
 req GET "/api/v1/billing/subscriptions/$SUB" "${CH[@]}" > /dev/null
-check "subscription plan" "hosting-business null" "$(json .plan.code) $(json .pending_plan)"
+check "subscription plan" "hosting-standard null" "$(json .plan.code) $(json .pending_plan)"
 
-echo "== downgrade business -> start: blocked while it does not fit"
+echo "== downgrade standard -> start: blocked while it does not fit"
 # start allows 3 sites: 3 more make 4
 EXTRAS=(); for n in 2 3 4; do EXTRAS+=("e2eplan$TS-$n.example.com"); done
 for extra in "${EXTRAS[@]}"; do
@@ -184,7 +184,7 @@ code=$(req POST "/api/v1/billing/subscriptions/$SUB/change-plan" "${CH[@]}" -H '
   -d '{"plan_code":"hosting-start"}')
 check "downgrade refused" "409 plan_does_not_fit sites" \
   "$code $(json .error.code) $(json '.error.details.problems[0].resource')"
-check "panel still business" business "$(preset_of "$U")"
+check "panel still standard" standard "$(preset_of "$U")"
 
 echo "== page: the change-plan window shows the quote (my.xosting.net)"
 cat > "$WORK/ui.js" <<'JS'
@@ -204,7 +204,7 @@ const { chromium } = require('playwright');
   await p.getByText("Bu tarifga o'tib bo'lmaydi").waitFor({ timeout: 20000 });
   const blocked = await p.getByRole('dialog').innerText();
   await p.screenshot({ path: '/out/change-plan-blocked.png' });
-  await p.getByRole('radio', { name: /Premium/ }).click();
+  await p.getByRole('radio', { name: /Smart/ }).click();
   await p.getByText("Hozir to'lanadi").waitFor({ timeout: 20000 });
   await p.screenshot({ path: '/out/change-plan-upgrade.png' });
   const confirm = await p.getByRole('button', { name: /to'lash$/ }).innerText();
@@ -219,7 +219,7 @@ docker run --rm --network host -v "$WORK:/w" -v "$WORK/out:/out" -w /w \
 UI=$(tail -1 "$WORK/ui.out")
 check "window lists the blocking problem (Saytlar)" true "$(jq -r '.blocked // false' <<< "$UI" 2>/dev/null)"
 if [[ "$(jq -r '.confirm // ""' <<< "$UI" 2>/dev/null)" == *"to'lash" ]]; then
-  ok "upgrade to Premium offers \"... to'lash\""
+  ok "upgrade to Smart offers \"... to'lash\""
 else
   bad "upgrade button: $UI"
 fi

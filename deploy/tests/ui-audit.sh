@@ -90,7 +90,7 @@ with transaction.atomic():
     wallet._post(w, kind=WalletTransaction.Kind.ADJUSTMENT, amount=Decimal("100000"), description="ui-audit")
 ' < /dev/null > /dev/null 2>&1
 req POST /api/v1/billing/subscriptions "${CH[@]}" -H 'Content-Type: application/json' \
-  -d '{"plan_code":"hosting-business","billing_cycle":"monthly","resource_ref":"xs.xosting.net"}' > /dev/null
+  -d '{"plan_code":"hosting-standard","billing_cycle":"monthly","resource_ref":"xs.xosting.net"}' > /dev/null
 SUB=$(json .subscription.id)
 req POST "/api/v1/billing/invoices/$(json .invoice.id)/pay-with-balance" "${CH[@]}" > /dev/null
 req POST /api/v1/billing/subscriptions "${CH[@]}" -H 'Content-Type: application/json' \

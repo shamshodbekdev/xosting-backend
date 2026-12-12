@@ -2,7 +2,7 @@
 # End-to-end test of every hosting plan, through the public HTTPS API exactly as the
 # browser apps call it (Origin headers, cookies), plus checks on the panel host:
 #
-#   catalogue: the website and the API sell exactly start/business/premium/ultimate,
+#   catalogue: the website and the API sell exactly the ten plans of plans.tsv (nano ... ultra),
 #              express is neither listed nor orderable
 #   per plan:  order on my.xosting.net -> pay from balance -> account provisioned by
 #              hosting-service from the billing event -> ISPmanager preset, LVE limits,
@@ -11,7 +11,9 @@
 #              file creation past the limit -> staff suspend (panel login refused)
 #              -> resume (login works) -> terminate (user, LVE and quotas gone)
 #
-#   deploy/tests/plans-e2e.sh            all four plans
+#   deploy/tests/plans-e2e.sh            the plans with up to 20 GB of disk (the disk check
+#                                        fills each account to its limit: the bigger plans need
+#                                        that much free space, PLANS="smart expert max mega ultra")
 #   PLANS="start" deploy/tests/plans-e2e.sh
 #
 # Root on the ISPmanager host. Creates one customer and one temporary support-staff user
@@ -25,7 +27,7 @@ MY_ORIGIN="${MY_ORIGIN:-https://my.xosting.net}"
 AUTH_ORIGIN="${AUTH_ORIGIN:-https://auth.xosting.net}"
 ADMIN_ORIGIN="${ADMIN_ORIGIN:-https://admin.xosting.net}"
 PANEL="${PANEL:-https://isp.xosting.net:1500/ispmgr}"
-PLANS="${PLANS:-start business premium ultimate}"
+PLANS="${PLANS:-nano mini start plus standard}"
 TSV=deploy/ispmanager/plans.tsv
 MGR=/usr/local/mgr5/sbin/mgrctl
 DC=(deploy/xostingctl compose)
@@ -107,20 +109,20 @@ trap cleanup EXIT
 echo "== plans are the same everywhere (billing = plans.tsv = ISPmanager presets)"
 deploy/ispmanager/check-plans.sh > "$WORK/plans.txt" && ok "check-plans.sh" || { bad "check-plans.sh"; cat "$WORK/plans.txt"; }
 
-echo "== catalogue: exactly 4 hosting plans, no express"
+echo "== catalogue: exactly the 10 hosting plans, no express"
 code=$(curl -sS -o "$WORK/body" -w '%{http_code}' "$API/api/v1/billing/plans?service_type=hosting" -H "Origin: $MY_ORIGIN")
-check "public hosting plans" "200 hosting-start,hosting-business,hosting-premium,hosting-ultimate" \
+check "public hosting plans" "200 hosting-nano,hosting-mini,hosting-start,hosting-plus,hosting-standard,hosting-smart,hosting-expert,hosting-max,hosting-mega,hosting-ultra" \
   "$code $(jq -r 'map(.code) | join(",")' "$WORK/body")"
 curl -sS -o "$WORK/body" "$API/api/v1/billing/plans" -H "Origin: $MY_ORIGIN"
 check "no plan of any type mentions express" 0 "$(jq '[.[] | select(.code + .name | test("express"; "i"))] | length' "$WORK/body")"
 for lang in "" ru en uz-cyrl; do
   curl -sS "https://xosting.net/$lang" -o "$WORK/landing.html"
-  names=$(grep -oE '>(Start|Business|Premium|Ultimate)<' "$WORK/landing.html" | sort -u | tr -d '<>' | paste -sd,)
-  check "xosting.net/$lang pricing shows the 4 plans" "Business,Premium,Start,Ultimate" "$names"
+  names=$(grep -oE '>(Nano|Mini|Start|Plus|Standard|Smart|Expert|Max|Mega|Ultra|Business|Premium|Ultimate)<' "$WORK/landing.html" | sort -u | tr -d '<>' | paste -sd,)
+  check "xosting.net/$lang pricing shows the 10 plans" "Expert,Max,Mega,Mini,Nano,Plus,Smart,Standard,Start,Ultra" "$names"
   check "xosting.net/$lang does not mention express" 0 "$(grep -oic 'express' "$WORK/landing.html")"
 done
-grep -q '15 GB NVMe SSD' "$WORK/landing.html" && grep -q '40 GB NVMe SSD' "$WORK/landing.html" \
-  && ok "landing shows 15 GB / 40 GB (Business / Premium)" || bad "landing disk sizes"
+grep -q '2 GB NVMe SSD' "$WORK/landing.html" && grep -q '150 GB NVMe SSD' "$WORK/landing.html" \
+  && ok "landing shows 2 GB / 150 GB (Nano / Ultra)" || bad "landing disk sizes"
 
 echo "== accounts: customer registers, temporary support staff created"
 code=$(req "$AUTH_ORIGIN" "$CJAR" POST /api/v1/auth/register -H 'Content-Type: application/json' \

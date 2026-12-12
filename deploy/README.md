@@ -357,18 +357,29 @@ Also ask the VPS provider to set the PTR (reverse DNS) of 82.23.250.213 to `isp.
 
 ## Hosting plans (ISPmanager presets + CloudLinux LVE)
 
-Customers can see and order exactly four plans: Start, Business, Premium and Ultimate.
-`express` is the internal staff plan. It exists only as an ISPmanager preset: it is not in
-the billing catalogue, so the website cannot list it and `POST /billing/subscriptions`
-refuses it (400). `HOSTING_PLAN_PRESETS` in `.env` maps the four billing codes to presets
-(`hosting-start` → `start`, …).
+Customers can see and order exactly ten plans: Nano, Mini, Start, Plus, Standard (marked
+popular), Smart, Expert, Max, Mega and Ultra. Business, Premium and Ultimate were sold until
+2026-12-12: they are retired (`is_active = false` in billing, `RETIRED_PLANS` in
+`seed_plans.py`). Customers already on them keep the plan, its price and its limits
+(renewals do not need an active plan) until they change plan; their presets stay in
+`plans.tsv`. `express` is the internal staff plan. It exists only as an ISPmanager preset:
+it is not in the billing catalogue, so the website cannot list it and
+`POST /billing/subscriptions` refuses it (400). `HOSTING_PLAN_PRESETS` in `.env` (and the
+default in `hosting-service/app/config.py`) maps every billing code, retired ones too, to
+its preset (`hosting-nano` → `nano`, …).
 
 | Plan | Price UZS/mo (yearly, per mo) | Disk | CPU | RAM | Sites | DBs | Mailboxes | Files (inodes) | Backup |
 |---|---|---|---|---|---|---|---|---|---|
+| Nano | 5 000 (4 000) | 2 GB | 50 % | 512 MB | 1 | 1 | 1 | 50 000 | no |
+| Mini | 8 000 (6 400) | 5 GB | 50 % | 512 MB | 2 | 2 | 3 | 100 000 | no |
 | Start | 12 000 (9 600) | 10 GB | 75 % | 768 MB | 3 | 3 | 5 | 150 000 | no |
-| Business | 29 000 (23 200) | 25 GB | 125 % | 1.5 GB | 10 | 10 | 25 | 300 000 | yes |
-| Premium | 59 000 (47 200) | 60 GB | 175 % | 2.5 GB | 30 | 30 | 100 | 600 000 | yes |
-| Ultimate | 99 000 (79 200) | 150 GB | 250 % | 4 GB | unlimited | unlimited | unlimited | 1 200 000 | yes |
+| Plus | 15 000 (12 000) | 15 GB | 100 % | 1 GB | 5 | 5 | 10 | 200 000 | yes |
+| Standard | 20 000 (16 000) | 20 GB | 100 % | 1.25 GB | 8 | 8 | 15 | 250 000 | yes |
+| Smart | 30 000 (24 000) | 30 GB | 125 % | 1.5 GB | 12 | 12 | 30 | 300 000 | yes |
+| Expert | 45 000 (36 000) | 45 GB | 150 % | 2 GB | 20 | 20 | 60 | 450 000 | yes |
+| Max | 70 000 (56 000) | 70 GB | 175 % | 2.5 GB | 35 | 35 | 120 | 700 000 | yes |
+| Mega | 85 000 (68 000) | 100 GB | 200 % | 3 GB | 60 | 60 | 250 | 900 000 | yes |
+| Ultra | 100 000 (80 000) | 150 GB | 250 % | 4 GB | unlimited | unlimited | unlimited | 1 200 000 | yes |
 
 The same figures live in four places, and must stay equal:
 
@@ -427,8 +438,12 @@ browser apps' Origin headers. It checks:
 - **Enforcement:** writes past the disk limit and file creation past the inode limit both fail with `EDQUOT`.
 - **Lifecycle:** suspend (panel login refused), resume, and terminate (user, LVE and quota limits removed).
 
-The test deletes everything it created, also on failure; `KEEP=1` keeps it. It
-temporarily uses up to 100 GB of disk (Ultimate's fill test).
+The test deletes everything it created, also on failure; `KEEP=1` keeps it. By default it
+tests the plans with up to 20 GB of disk (nano mini start plus standard): the disk check
+fills each account to its limit, so `PLANS="smart expert max mega ultra"` needs that much
+free disk (up to 150 GB for Ultra). Last run 2026-12-12: 171/172 (one inode count off by 2
+while provisioning settled; the rerun of nano passed 51/51), and `plan-change-e2e.sh`
+(start -> standard -> start, upgrade to Smart in the dashboard) 37/37.
 
 LVE details per preset (`IO`, `NPROC`, `EP` are not shown to customers):
 
